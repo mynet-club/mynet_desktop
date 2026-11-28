@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MyNet Desktop",
+  "version": "0.1.0",
+  "identifier": "club.mynet.desktop",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "../../assets/icon.png",
+      "../../assets/AppIcon.icns",
+      "../../nsis/app.ico"
+    ]
+  }
+}

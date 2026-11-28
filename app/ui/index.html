@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MyNet Desktop</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f8fb;
+        --card: #ffffff;
+        --text: #111827;
+        --muted: #6b7280;
+        --border: #e5e7eb;
+        --primary: #2563eb;
+        --primary-hover: #1d4ed8;
+        --secondary-bg: #f3f4f6;
+        --secondary-hover: #e5e7eb;
+        --warn-bg: #fef3c7;
+        --warn-text: #92400e;
+        --err-bg: #fee2e2;
+        --err-text: #991b1b;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f172a;
+          --card: #1e293b;
+          --text: #f1f5f9;
+          --muted: #94a3b8;
+          --border: #334155;
+          --primary: #3b82f6;
+          --primary-hover: #2563eb;
+          --secondary-bg: #334155;
+          --secondary-hover: #475569;
+          --warn-bg: #451a03;
+          --warn-text: #fcd34d;
+          --err-bg: #450a0a;
+          --err-text: #fca5a5;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+        padding: 24px;
+      }
+      .card {
+        width: 100%;
+        max-width: 520px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 28px;
+        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+      }
+      .header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: var(--primary);
+        color: #ffffff;
+        font-weight: 700;
+        font-size: 16px;
+        flex-shrink: 0;
+      }
+      h1 { margin: 0; font-size: 19px; line-height: 1.3; }
+      .subtitle { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+      .status-box {
+        border-radius: 10px;
+        padding: 14px 16px;
+        font-size: 14px;
+        line-height: 1.55;
+        margin: 16px 0;
+        border: 1px solid var(--border);
+        background: var(--secondary-bg);
+      }
+      .status-box.warn { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+      .status-box.error { background: var(--err-bg); color: var(--err-text); border-color: transparent; }
+      .meta { font-size: 12.5px; color: var(--muted); margin: 0 0 16px; line-height: 1.6; }
+      .meta code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--secondary-bg);
+        color: var(--text);
+      }
+      .tips { margin: 0 0 20px; padding-left: 18px; font-size: 13px; color: var(--muted); line-height: 1.65; }
+      .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+      button {
+        appearance: none;
+        border: none;
+        border-radius: 8px;
+        padding: 9px 16px;
+        font-size: 13.5px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.6; cursor: not-allowed; }
+      .btn-primary { background: var(--primary); color: #ffffff; }
+      .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+      .btn-secondary { background: var(--secondary-bg); color: var(--text); }
+      .btn-secondary:hover:not(:disabled) { background: var(--secondary-hover); }
+      .hidden { display: none; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="header">
+        <div class="badge">M</div>
+        <div>
+          <h1>MyNet Desktop</h1>
+          <p class="subtitle">正在连接本机 MyNet 服务…</p>
+        </div>
+      </div>
+      <div id="statusBox" class="status-box">正在探测本机 API，请稍候…</div>
+      <p class="meta">目标地址：<code id="apiTarget">检测中…</code></p>
+      <ul id="diagTips" class="tips hidden">
+        <li>请确认本机守护进程 <code>mynetd</code> 已安装并正在运行。</li>
+        <li>若使用自定义地址，请检查环境变量 <code>MYNET_LOCAL_API</code>。</li>
+        <li>服务恢复后点击「重试连接」即可进入主面板。</li>
+      </ul>
+      <div id="actions" class="actions hidden">
+        <button id="retryBtn" class="btn-primary" type="button">重试连接</button>
+        <button id="browserBtn" class="btn-secondary" type="button">在浏览器中打开</button>
+      </div>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

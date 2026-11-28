@@ -26,3 +26,8 @@ id_ed25519*
 # 编辑器/系统
 .DS_Store
 *.swp
+
+# Tauri 桌面客户端构建产物（满足 guard.sh C4）
+app/src-tauri/target/
+app/src-tauri/gen/
+

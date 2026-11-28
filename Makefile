@@ -84,3 +84,19 @@ pack-all: pack-linux
 	@-$(MAKE) --no-print-directory pack-nsis
 	@echo "✓ pack-all 完成（平台工具缺失的会跳过并打印原因）"
 	@ls -la $(DIST) 2>/dev/null || true
+
+# ── Tauri v2 桌面客户端（阶段 1 旁路 MVP）──────────────────────
+.PHONY: app-check app-dev app-build
+
+app-check:
+	@echo "▸ app-check（Tauri Rust 单元测试）"
+	@cd app/src-tauri && cargo test
+
+app-dev:
+	@echo "▸ app-dev（Tauri 开发模式）"
+	@cd app/src-tauri && cargo tauri dev
+
+app-build:
+	@echo "▸ app-build（Tauri 打包构建）"
+	@cd app/src-tauri && cargo tauri build
+
