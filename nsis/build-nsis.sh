@@ -114,6 +114,6 @@ if [ ! -s "$OUTFILE" ]; then
   exit 1
 fi
 
-echo "✓ $OUTFILE"
-echo "✓ $SIDECAR（来源 sidecar）"
+echo "✓ ${OUTFILE}"
+echo "✓ ${SIDECAR}（来源 sidecar）"
 ls -la "$OUTFILE" "$SIDECAR"
