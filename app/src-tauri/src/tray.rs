@@ -1,35 +1,54 @@
+use crate::clipboard;
 use crate::local_api::{
-    LocalApiClient, ProbeOutcome, TunnelOp, ACCEL_PATH, DIAG_PATH, PANEL_PATH,
+    AccelMenuSnapshot, LocalApiClient, ProbeOutcome, TunnelOp, ACCEL_PATH, DIAG_PATH, PANEL_PATH,
 };
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{App, AppHandle, Manager, Runtime};
-use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use url::Url;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
+const DISCONNECT_FALLBACK_THRESHOLD: u8 = 2;
 
 const ID_STATUS: &str = "tray_status";
 const ID_TOGGLE: &str = "tray_toggle";
+const ID_COPY_IP: &str = "tray_copy_ip";
+const ID_ACCEL_SUBMENU: &str = "tray_accel_submenu";
+const ID_ACCEL_STATUS: &str = "tray_accel_status";
+const ID_ACCEL_NODE: &str = "tray_accel_node";
+const ID_ACCEL_DNS: &str = "tray_accel_dns";
+const ID_ACCEL_TOGGLE: &str = "tray_accel_toggle";
+const ID_ACCEL_MANAGE: &str = "tray_accel_manage";
 const ID_PANEL: &str = "tray_panel";
 const ID_DIAG: &str = "tray_diag";
-const ID_ACCEL: &str = "tray_accel";
-const ID_BROWSER: &str = "tray_browser";
+const ID_AUTOSTART: &str = "tray_autostart";
 const ID_RELOAD: &str = "tray_reload";
 const ID_QUIT: &str = "tray_quit";
+
+const AUTOSTART_UNKNOWN_TITLE: &str = "登录时启动（状态未知）";
 
 struct TrayState {
     busy: bool,
     pending_op: Option<TunnelOp>,
     next_op: Option<TunnelOp>,
+    overlay_ip: Option<String>,
+    accel_busy: bool,
+    consecutive_down: u8,
 }
 
 struct TrayMenuHandles<R: Runtime> {
     status: MenuItem<R>,
     toggle: MenuItem<R>,
+    copy_ip: MenuItem<R>,
+    accel_status: MenuItem<R>,
+    accel_node: MenuItem<R>,
+    accel_dns: MenuItem<R>,
+    accel_toggle: MenuItem<R>,
+    autostart: MenuItem<R>,
 }
 
 pub fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
@@ -60,17 +79,62 @@ fn reload_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// 当运行中连续检测到本机服务离线且主窗口停留在 /gui/ 时，自动回退到本地诊断页。
+fn fallback_to_diag_if_on_gui<R: Runtime>(app: &AppHandle<R>, api_base: &str) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(current) = win.url() else {
+        return;
+    };
+    if !current.as_str().starts_with(&format!("http://{api_base}/gui")) {
+        return;
+    }
+
+    #[cfg(target_os = "windows")]
+    let local_index = "http://tauri.localhost/index.html";
+    #[cfg(not(target_os = "windows"))]
+    let local_index = "tauri://localhost/index.html";
+
+    if let Ok(url) = Url::parse(local_index) {
+        let _ = win.navigate(url);
+    }
+}
+
+fn autostart_label(result: Result<bool, String>) -> &'static str {
+    match result {
+        Ok(true) => "登录时启动 ✓",
+        Ok(false) => "登录时启动",
+        Err(_) => AUTOSTART_UNKNOWN_TITLE,
+    }
+}
+
+fn sync_autostart_menu<R: Runtime>(app: &AppHandle<R>, item: &MenuItem<R>) {
+    let res = app.autolaunch().is_enabled().map_err(|e| e.to_string());
+    let _ = item.set_text(autostart_label(res));
+}
+
 fn apply_probe_to_menu<R: Runtime>(
     handles: &TrayMenuHandles<R>,
     state: &Arc<Mutex<TrayState>>,
     outcome: &ProbeOutcome,
-) {
+) -> bool {
     let (toggle_label, toggle_enabled, next_op) = outcome.tunnel_action();
-    let mut guard = state.lock().unwrap();
-    guard.next_op = next_op;
-    let is_busy = guard.busy;
-    let pending_op = guard.pending_op;
-    drop(guard);
+    let overlay_ip = outcome.overlay_ip().map(ToString::to_string);
+
+    let (is_busy, pending_op, should_fallback) = {
+        let mut guard = state.lock().unwrap();
+        guard.next_op = next_op;
+        guard.overlay_ip = overlay_ip.clone();
+        let fallback = if matches!(outcome, ProbeOutcome::ServiceDown) {
+            guard.consecutive_down = guard.consecutive_down.saturating_add(1);
+            guard.consecutive_down == DISCONNECT_FALLBACK_THRESHOLD
+        } else {
+            guard.consecutive_down = 0;
+            false
+        };
+        (guard.busy, guard.pending_op, fallback)
+    };
 
     let _ = handles.status.set_text(outcome.tray_status_label());
     if is_busy {
@@ -81,15 +145,78 @@ fn apply_probe_to_menu<R: Runtime>(
         let _ = handles.toggle.set_text(toggle_label);
         let _ = handles.toggle.set_enabled(toggle_enabled);
     }
+
+    match overlay_ip {
+        Some(ip) => {
+            let _ = handles.copy_ip.set_text(format!("复制虚拟 IP ({ip})"));
+            let _ = handles.copy_ip.set_enabled(true);
+        }
+        None => {
+            let _ = handles.copy_ip.set_text("复制虚拟 IP（无）");
+            let _ = handles.copy_ip.set_enabled(false);
+        }
+    }
+
+    should_fallback
+}
+
+fn apply_accel_to_menu<R: Runtime>(
+    handles: &TrayMenuHandles<R>,
+    state: &Arc<Mutex<TrayState>>,
+    snap: &AccelMenuSnapshot,
+) {
+    let accel_busy = state.lock().unwrap().accel_busy;
+    let _ = handles.accel_status.set_text(&snap.title);
+    let _ = handles.accel_node.set_text(&snap.node);
+    let _ = handles.accel_dns.set_text(&snap.dns);
+    if accel_busy {
+        let _ = handles.accel_toggle.set_text("正在更新加速…");
+        let _ = handles.accel_toggle.set_enabled(false);
+    } else {
+        let _ = handles.accel_toggle.set_text(&snap.action);
+        let _ = handles.accel_toggle.set_enabled(snap.available);
+    }
 }
 
 pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, ID_STATUS, "状态：正在检查…", false, None::<&str>)?;
     let toggle = MenuItem::with_id(app, ID_TOGGLE, "连接隧道", false, None::<&str>)?;
+    let copy_ip = MenuItem::with_id(app, ID_COPY_IP, "复制虚拟 IP（无）", false, None::<&str>)?;
+
+    let accel_status =
+        MenuItem::with_id(app, ID_ACCEL_STATUS, "加速：状态未知", false, None::<&str>)?;
+    let accel_node =
+        MenuItem::with_id(app, ID_ACCEL_NODE, "加速节点：—", false, None::<&str>)?;
+    let accel_dns = MenuItem::with_id(app, ID_ACCEL_DNS, "DNS：—", false, None::<&str>)?;
+    let accel_toggle =
+        MenuItem::with_id(app, ID_ACCEL_TOGGLE, "开启加速", false, None::<&str>)?;
+    let accel_manage =
+        MenuItem::with_id(app, ID_ACCEL_MANAGE, "管理加速与域名", true, None::<&str>)?;
+    let accel_sep = PredefinedMenuItem::separator(app)?;
+    let accel_submenu = Submenu::with_id_and_items(
+        app,
+        ID_ACCEL_SUBMENU,
+        "网络加速",
+        true,
+        &[
+            &accel_status,
+            &accel_node,
+            &accel_dns,
+            &accel_sep,
+            &accel_toggle,
+            &accel_manage,
+        ],
+    )?;
+
     let panel = MenuItem::with_id(app, ID_PANEL, "打开主面板", true, None::<&str>)?;
     let diag = MenuItem::with_id(app, ID_DIAG, "查看诊断", true, None::<&str>)?;
-    let accel = MenuItem::with_id(app, ID_ACCEL, "网络加速", true, None::<&str>)?;
-    let browser = MenuItem::with_id(app, ID_BROWSER, "在浏览器中打开", true, None::<&str>)?;
+    let autostart = MenuItem::with_id(
+        app,
+        ID_AUTOSTART,
+        AUTOSTART_UNKNOWN_TITLE,
+        true,
+        None::<&str>,
+    )?;
     let reload = MenuItem::with_id(app, ID_RELOAD, "重新加载页面", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, ID_QUIT, "退出客户端", true, None::<&str>)?;
 
@@ -101,17 +228,42 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     let menu = Menu::with_items(
         app,
         &[
-            &status, &sep1, &toggle, &sep2, &panel, &diag, &accel, &sep3, &browser, &reload, &sep4,
+            &status,
+            &sep1,
+            &toggle,
+            &copy_ip,
+            &sep2,
+            &panel,
+            &diag,
+            &accel_submenu,
+            &sep3,
+            &autostart,
+            &reload,
+            &sep4,
             &quit,
         ],
     )?;
 
-    let handles = Arc::new(TrayMenuHandles { status, toggle });
+    let handles = Arc::new(TrayMenuHandles {
+        status,
+        toggle,
+        copy_ip,
+        accel_status,
+        accel_node,
+        accel_dns,
+        accel_toggle,
+        autostart,
+    });
     let state = Arc::new(Mutex::new(TrayState {
         busy: false,
         pending_op: None,
         next_op: None,
+        overlay_ip: None,
+        accel_busy: false,
+        consecutive_down: 0,
     }));
+
+    sync_autostart_menu(app.handle(), &handles.autostart);
 
     let click_api = Arc::clone(&api);
     let click_handles = Arc::clone(&handles);
@@ -155,6 +307,46 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                     });
                 }
             }
+            ID_COPY_IP => {
+                let ip = click_state.lock().unwrap().overlay_ip.clone();
+                if let Some(ip) = ip {
+                    thread::spawn(move || {
+                        let _ = clipboard::copy_text(&ip);
+                    });
+                }
+            }
+            ID_ACCEL_TOGGLE => {
+                let should_run = {
+                    let mut guard = click_state.lock().unwrap();
+                    if guard.accel_busy {
+                        false
+                    } else {
+                        guard.accel_busy = true;
+                        true
+                    }
+                };
+                if should_run {
+                    let _ = click_handles.accel_toggle.set_text("正在更新加速…");
+                    let _ = click_handles.accel_toggle.set_enabled(false);
+
+                    let worker_api = Arc::clone(&click_api);
+                    let worker_handles = Arc::clone(&click_handles);
+                    let worker_state = Arc::clone(&click_state);
+                    thread::spawn(move || {
+                        let _ = worker_api.toggle_acceleration();
+                        let snap = worker_api.probe_acceleration_status();
+                        {
+                            let mut guard = worker_state.lock().unwrap();
+                            guard.accel_busy = false;
+                        }
+                        apply_accel_to_menu(&worker_handles, &worker_state, &snap);
+                    });
+                }
+            }
+            ID_ACCEL_MANAGE => {
+                let url = click_api.route_url(ACCEL_PATH);
+                navigate_main_window(app_handle, &url);
+            }
             ID_PANEL => {
                 let url = click_api.route_url(PANEL_PATH);
                 navigate_main_window(app_handle, &url);
@@ -163,13 +355,16 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                 let url = click_api.route_url(DIAG_PATH);
                 navigate_main_window(app_handle, &url);
             }
-            ID_ACCEL => {
-                let url = click_api.route_url(ACCEL_PATH);
-                navigate_main_window(app_handle, &url);
-            }
-            ID_BROWSER => {
-                let url = click_api.gui_url();
-                let _ = app_handle.opener().open_url(url, None::<&str>);
+            ID_AUTOSTART => {
+                let autolaunch = app_handle.autolaunch();
+                if let Ok(enabled) = autolaunch.is_enabled() {
+                    let _ = if enabled {
+                        autolaunch.disable()
+                    } else {
+                        autolaunch.enable()
+                    };
+                }
+                sync_autostart_menu(app_handle, &click_handles.autostart);
             }
             ID_RELOAD => {
                 reload_main_window(app_handle);
@@ -181,16 +376,34 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             _ => {}
         });
 
-    if let Some(icon) = app.default_window_icon().cloned() {
-        builder = builder.icon(icon);
+    let tray_icon_img = tauri::image::Image::from_bytes(include_bytes!("../../../assets/icon.png"))
+        .ok()
+        .or_else(|| app.default_window_icon().cloned());
+
+    if let Some(icon) = tray_icon_img {
+        builder = builder.icon(icon).icon_as_template(false);
+    } else {
+        builder = builder.title("MyNet");
     }
 
-    builder.build(app)?;
+    let tray = builder.build(app)?;
+    app.manage(tray);
+    eprintln!("[mynet-desktop] system tray initialized");
 
-    // 每 3 秒后台轮询本机 8096 节点状态并刷新托盘菜单。
+    // 每 3 秒后台轮询本机 8096 节点状态与加速状态，并在连续断连时自动回退诊断页。
+    let poll_app = app.handle().clone();
     thread::spawn(move || loop {
         let outcome = api.probe_node_status();
-        apply_probe_to_menu(&handles, &state, &outcome);
+        let should_fallback = apply_probe_to_menu(&handles, &state, &outcome);
+        if should_fallback {
+            fallback_to_diag_if_on_gui(&poll_app, api.base());
+        }
+        let accel_snap = if matches!(outcome, ProbeOutcome::ServiceDown) {
+            AccelMenuSnapshot::unknown()
+        } else {
+            api.probe_acceleration_status()
+        };
+        apply_accel_to_menu(&handles, &state, &accel_snap);
         thread::sleep(POLL_INTERVAL);
     });
 

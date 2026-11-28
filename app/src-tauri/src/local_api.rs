@@ -12,6 +12,10 @@ pub const ENV_LOCAL_API: &str = "MYNET_LOCAL_API";
 
 pub const NODE_STATUS_PATH: &str = "/api/v1/node-status";
 pub const COMMAND_PATH: &str = "/api/v1/command";
+pub const ACCEL_STATUS_PATH: &str = "/api/v1/acceleration/status";
+pub const ACCEL_INSTALL_PATH: &str = "/api/v1/acceleration/install";
+pub const ACCEL_CONFIG_PATH: &str = "/api/v1/acceleration";
+pub const ACCEL_APPLY_PATH: &str = "/api/v1/acceleration/apply";
 
 pub const PANEL_PATH: &str = "/gui/";
 pub const DIAG_PATH: &str = "/gui/diagnostics";
@@ -208,6 +212,13 @@ impl ProbeOutcome {
         }
     }
 
+    pub fn overlay_ip(&self) -> Option<&str> {
+        match self {
+            Self::NodeFact(f) => f.overlay_ip.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn summary(&self) -> String {
         match self {
             Self::ServiceDown => {
@@ -264,6 +275,100 @@ impl ProbeOutcome {
     }
 }
 
+/// 加速出口节点探测摘要（对齐 mynet_tray exitProbeBrief）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ExitProbeBrief {
+    #[serde(default)]
+    pub reachable: bool,
+    #[serde(default)]
+    pub rtt_ms: f64,
+    #[serde(default)]
+    pub monitoring: bool,
+}
+
+impl ExitProbeBrief {
+    pub fn menu_text(&self) -> String {
+        if !self.monitoring {
+            return "未监测".to_string();
+        }
+        if self.reachable {
+            if self.rtt_ms > 0.0 {
+                format!("可达 {:.0}ms", self.rtt_ms)
+            } else {
+                "可达".to_string()
+            }
+        } else {
+            "不可达".to_string()
+        }
+    }
+}
+
+/// 托盘加速子菜单的展示快照（对齐 mynet_tray/tray.go accelMenuTextStructured）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccelMenuSnapshot {
+    pub available: bool,
+    pub title: String,
+    pub action: String,
+    pub dns: String,
+    pub node: String,
+}
+
+impl AccelMenuSnapshot {
+    pub fn unknown() -> Self {
+        Self {
+            available: false,
+            title: "加速：状态未知".to_string(),
+            action: "加速状态不可用".to_string(),
+            dns: "DNS：状态未知".to_string(),
+            node: "加速节点：—".to_string(),
+        }
+    }
+
+    pub fn from_status(
+        wanted: bool,
+        state: &str,
+        active: bool,
+        domains: usize,
+        exit_probe: &ExitProbeBrief,
+    ) -> Self {
+        let (title, action, dns) = if state == "dns_overridden" {
+            (
+                "加速：已中断".to_string(),
+                "重新开启加速".to_string(),
+                "DNS：已被外部更改".to_string(),
+            )
+        } else if active {
+            (
+                "加速：运行中".to_string(),
+                "关闭加速".to_string(),
+                format!("DNS：钉扎 {domains} 个域名"),
+            )
+        } else if wanted {
+            let (t, d) = match state {
+                "waiting_node" => ("加速：已暂停", "DNS：等待加速节点可达"),
+                "waiting_dns" => ("加速：已暂停", "DNS：等待解析可用"),
+                "failed" => ("加速：启动异常", "DNS：未运行，请重试或查看诊断"),
+                _ => ("加速：已暂停", "DNS：等待隧道连接"),
+            };
+            (t.to_string(), "启动加速".to_string(), d.to_string())
+        } else {
+            (
+                "加速：未开启".to_string(),
+                "开启加速".to_string(),
+                "DNS：已停止".to_string(),
+            )
+        };
+
+        Self {
+            available: true,
+            title,
+            action,
+            dns,
+            node: format!("加速节点：{}", exit_probe.menu_text()),
+        }
+    }
+}
+
 /// 返回给前端冷启动页的探活结果。
 #[derive(Debug, Clone, Serialize)]
 pub struct ProbePayload {
@@ -296,13 +401,61 @@ struct NodeStatusData {
     overlay_ip: String,
 }
 
+#[derive(Deserialize)]
+struct AccelStatusEnvelope {
+    #[serde(default)]
+    success: bool,
+    data: Option<AccelStatusData>,
+}
+
+#[derive(Deserialize)]
+struct AccelStatusData {
+    #[serde(default)]
+    config: AccelConfig,
+    #[serde(default)]
+    runtime: AccelRuntime,
+}
+
+#[derive(Default, Deserialize)]
+struct AccelConfig {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    dns_sources: Vec<String>,
+    #[serde(default)]
+    custom_dns: Vec<String>,
+    #[serde(default)]
+    custom_domains: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct AccelRuntime {
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    active: bool,
+    #[serde(default)]
+    domains: usize,
+    #[serde(default)]
+    exit_probe: ExitProbeBrief,
+}
+
+#[derive(Serialize)]
+struct AccelPutRequest {
+    enabled: bool,
+    dns_enabled: bool,
+    dns_sources: Vec<String>,
+    custom_dns: Vec<String>,
+    custom_domains: Vec<String>,
+}
+
 #[derive(Serialize)]
 struct CommandRequest<'a> {
     argv: &'a [&'a str],
 }
 
 #[derive(Deserialize)]
-struct CommandEnvelope {
+struct ApiMessageEnvelope {
     #[serde(default)]
     success: bool,
     #[serde(default)]
@@ -441,48 +594,134 @@ impl LocalApiClient {
         }
     }
 
+    /// GET /api/v1/acceleration/status，返回托盘加速子菜单快照。
+    pub fn probe_acceleration_status(&self) -> AccelMenuSnapshot {
+        match self.fetch_acceleration_data() {
+            Ok(data) => AccelMenuSnapshot::from_status(
+                data.config.enabled,
+                &data.runtime.state,
+                data.runtime.active,
+                data.runtime.domains,
+                &data.runtime.exit_probe,
+            ),
+            Err(_) => AccelMenuSnapshot::unknown(),
+        }
+    }
+
+    fn fetch_acceleration_data(&self) -> Result<AccelStatusData, String> {
+        let url = self.route_url(ACCEL_STATUS_PATH);
+        let resp = self
+            .probe_client
+            .get(&url)
+            .header(ORIGIN, self.origin())
+            .send()
+            .map_err(|_| "加速状态不可用".to_string())?;
+
+        if !resp.status().is_success() {
+            return Err("加速状态不可用".to_string());
+        }
+
+        let mut buf = Vec::new();
+        resp.take((MAX_CMD_BODY_BYTES + 1) as u64)
+            .read_to_end(&mut buf)
+            .map_err(|_| "加速状态不可用".to_string())?;
+        if buf.len() > MAX_CMD_BODY_BYTES {
+            return Err("加速状态不可用".to_string());
+        }
+
+        let env: AccelStatusEnvelope =
+            serde_json::from_slice(&buf).map_err(|_| "加速状态不可用".to_string())?;
+        if !env.success {
+            return Err("加速状态不可用".to_string());
+        }
+        env.data.ok_or_else(|| "加速状态不可用".to_string())
+    }
+
+    /// 切换网络加速状态（严格对齐 mynet_tray/tray.go toggleAccel）：
+    /// GET status -> 若需开启先 POST install -> PUT acceleration（同时传 enabled + dns_enabled）-> POST apply。
+    pub fn toggle_acceleration(&self) -> Result<bool, String> {
+        let data = self.fetch_acceleration_data()?;
+        let want_start = !data.config.enabled || !data.runtime.active;
+
+        if want_start {
+            self.post_json_checked(ACCEL_INSTALL_PATH, &serde_json::json!({}))?;
+        }
+
+        let put_body = AccelPutRequest {
+            enabled: want_start,
+            dns_enabled: want_start,
+            dns_sources: data.config.dns_sources,
+            custom_dns: data.config.custom_dns,
+            custom_domains: data.config.custom_domains,
+        };
+        self.put_json_checked(ACCEL_CONFIG_PATH, &put_body)?;
+        self.post_json_checked(ACCEL_APPLY_PATH, &serde_json::json!({}))?;
+
+        Ok(want_start)
+    }
+
     /// 隧道启停：固定 POST /api/v1/command，argv 为 ["service", "start"|"stop"]，
     /// 不打 /api/v1/config/connect，不写死驱动名。
     pub fn run_tunnel_op(&self, op: TunnelOp) -> Result<(), String> {
-        let url = self.route_url(COMMAND_PATH);
         let payload = CommandRequest { argv: op.argv() };
+        self.post_json_checked(COMMAND_PATH, &payload)
+    }
+
+    fn post_json_checked<T: Serialize>(&self, path: &str, payload: &T) -> Result<(), String> {
+        let url = self.route_url(path);
         let resp = self
             .cmd_client
             .post(&url)
             .header(ORIGIN, self.origin())
             .header(CONTENT_TYPE, "application/json")
-            .json(&payload)
+            .json(payload)
             .send()
             .map_err(|_| "无法连接到本机服务".to_string())?;
-
-        let status = resp.status();
-        if status == StatusCode::CONFLICT {
-            return Err("已有操作正在进行，请稍后再试".to_string());
-        }
-
-        let mut buf = Vec::new();
-        let read_limit = (MAX_CMD_BODY_BYTES + 1) as u64;
-        resp.take(read_limit)
-            .read_to_end(&mut buf)
-            .map_err(|_| "读取本机服务响应失败".to_string())?;
-
-        if buf.len() > MAX_CMD_BODY_BYTES {
-            return Err("本机服务返回了不可识别的响应".to_string());
-        }
-
-        let env: CommandEnvelope = serde_json::from_slice(&buf)
-            .map_err(|_| "本机服务返回了不可识别的响应".to_string())?;
-
-        if !status.is_success() || !env.success {
-            let msg = safe_text(&env.message, 96);
-            if msg.is_empty() {
-                return Err(format!("本机服务拒绝了该操作（HTTP {}）", status.as_u16()));
-            }
-            return Err(msg);
-        }
-
-        Ok(())
+        check_api_response(resp)
     }
+
+    fn put_json_checked<T: Serialize>(&self, path: &str, payload: &T) -> Result<(), String> {
+        let url = self.route_url(path);
+        let resp = self
+            .cmd_client
+            .put(&url)
+            .header(ORIGIN, self.origin())
+            .header(CONTENT_TYPE, "application/json")
+            .json(payload)
+            .send()
+            .map_err(|_| "无法连接到本机服务".to_string())?;
+        check_api_response(resp)
+    }
+}
+
+fn check_api_response(resp: reqwest::blocking::Response) -> Result<(), String> {
+    let status = resp.status();
+    if status == StatusCode::CONFLICT {
+        return Err("已有操作正在进行，请稍后再试".to_string());
+    }
+
+    let mut buf = Vec::new();
+    let read_limit = (MAX_CMD_BODY_BYTES + 1) as u64;
+    resp.take(read_limit)
+        .read_to_end(&mut buf)
+        .map_err(|_| "读取本机服务响应失败".to_string())?;
+
+    if buf.len() > MAX_CMD_BODY_BYTES {
+        return Err("本机服务返回了不可识别的响应".to_string());
+    }
+
+    let env: ApiMessageEnvelope = serde_json::from_slice(&buf)
+        .map_err(|_| "本机服务返回了不可识别的响应".to_string())?;
+
+    if !status.is_success() || !env.success {
+        let msg = safe_text(&env.message, 96);
+        if msg.is_empty() {
+            return Err(format!("本机服务拒绝了该操作（HTTP {}）", status.as_u16()));
+        }
+        return Err(msg);
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -500,63 +739,71 @@ mod tests {
         body: String,
     }
 
-    fn spawn_test_server(
-        status_line: &'static str,
-        response_body: &'static str,
-    ) -> (String, Arc<Mutex<Option<CapturedRequest>>>) {
+    fn spawn_test_server_seq(
+        responses: Vec<(&'static str, &'static str)>,
+    ) -> (String, Arc<Mutex<Vec<CapturedRequest>>>) {
         let bind_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let listener = TcpListener::bind(bind_addr).expect("bind test server");
         let addr = listener.local_addr().expect("local addr").to_string();
-        let captured = Arc::new(Mutex::new(None));
+        let captured = Arc::new(Mutex::new(Vec::new()));
         let captured_clone = Arc::clone(&captured);
 
         thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
-                let mut request_line = String::new();
-                let _ = reader.read_line(&mut request_line);
+            for (status_line, response_body) in responses {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+                    let mut request_line = String::new();
+                    let _ = reader.read_line(&mut request_line);
 
-                let mut origin = None;
-                let mut content_length: usize = 0;
-                loop {
-                    let mut line = String::new();
-                    let n = reader.read_line(&mut line).unwrap_or(0);
-                    if n == 0 || line == "\r\n" || line == "\n" {
-                        break;
-                    }
-                    if let Some((k, v)) = line.split_once(':') {
-                        let key = k.trim().to_ascii_lowercase();
-                        let val = v.trim().to_string();
-                        if key == "origin" {
-                            origin = Some(val);
-                        } else if key == "content-length" {
-                            content_length = val.parse().unwrap_or(0);
+                    let mut origin = None;
+                    let mut content_length: usize = 0;
+                    loop {
+                        let mut line = String::new();
+                        let n = reader.read_line(&mut line).unwrap_or(0);
+                        if n == 0 || line == "\r\n" || line == "\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':') {
+                            let key = k.trim().to_ascii_lowercase();
+                            let val = v.trim().to_string();
+                            if key == "origin" {
+                                origin = Some(val);
+                            } else if key == "content-length" {
+                                content_length = val.parse().unwrap_or(0);
+                            }
                         }
                     }
+
+                    let mut body_bytes = vec![0u8; content_length];
+                    if content_length > 0 {
+                        let _ = reader.read_exact(&mut body_bytes);
+                    }
+                    let body = String::from_utf8_lossy(&body_bytes).to_string();
+
+                    captured_clone.lock().unwrap().push(CapturedRequest {
+                        request_line: request_line.trim().to_string(),
+                        origin,
+                        body,
+                    });
+
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                        response_body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
                 }
-
-                let mut body_bytes = vec![0u8; content_length];
-                if content_length > 0 {
-                    let _ = reader.read_exact(&mut body_bytes);
-                }
-                let body = String::from_utf8_lossy(&body_bytes).to_string();
-
-                *captured_clone.lock().unwrap() = Some(CapturedRequest {
-                    request_line: request_line.trim().to_string(),
-                    origin,
-                    body,
-                });
-
-                let resp = format!(
-                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
-                    response_body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
             }
         });
 
         (addr, captured)
+    }
+
+    fn spawn_test_server(
+        status_line: &'static str,
+        response_body: &'static str,
+    ) -> (String, Arc<Mutex<Vec<CapturedRequest>>>) {
+        spawn_test_server_seq(vec![(status_line, response_body)])
     }
 
     #[test]
@@ -614,8 +861,8 @@ mod tests {
             assert_eq!(outcome.tray_status_label(), "状态：服务响应异常");
             assert_eq!(outcome.tunnel_action(), ("连接隧道", false, None));
 
-            let req = captured.lock().unwrap().clone().expect("request captured");
-            assert_eq!(req.origin.as_deref(), Some(format!("http://{addr}").as_str()));
+            let reqs = captured.lock().unwrap();
+            assert_eq!(reqs[0].origin.as_deref(), Some(format!("http://{addr}").as_str()));
         }
     }
 
@@ -639,7 +886,7 @@ mod tests {
         assert!(outcome.is_ready_for_gui());
         assert_eq!(outcome.tray_status_label(), "状态：已连接 (10.0.0.10)");
         assert_eq!(outcome.tunnel_action(), ("断开隧道", true, Some(TunnelOp::Stop)));
-        let req = captured.lock().unwrap().clone().expect("request captured");
+        let req = captured.lock().unwrap()[0].clone();
         assert_eq!(req.request_line, "GET /api/v1/node-status HTTP/1.1");
         assert_eq!(req.origin.as_deref(), Some(format!("http://{addr}").as_str()));
 
@@ -697,7 +944,7 @@ mod tests {
         let (addr, captured) = spawn_test_server("200 OK", r#"{"success":true,"data":{}}"#);
         let client = LocalApiClient::new(&addr);
         client.run_tunnel_op(TunnelOp::Start).expect("start ok");
-        let req = captured.lock().unwrap().clone().expect("captured start");
+        let req = captured.lock().unwrap()[0].clone();
         assert_eq!(req.request_line, "POST /api/v1/command HTTP/1.1");
         assert_eq!(req.origin.as_deref(), Some(format!("http://{addr}").as_str()));
         let parsed: serde_json::Value = serde_json::from_str(&req.body).unwrap();
@@ -706,7 +953,7 @@ mod tests {
         let (addr, captured) = spawn_test_server("200 OK", r#"{"success":true,"data":{}}"#);
         let client = LocalApiClient::new(&addr);
         client.run_tunnel_op(TunnelOp::Stop).expect("stop ok");
-        let req = captured.lock().unwrap().clone().expect("captured stop");
+        let req = captured.lock().unwrap()[0].clone();
         assert_eq!(req.request_line, "POST /api/v1/command HTTP/1.1");
         assert_eq!(req.origin.as_deref(), Some(format!("http://{addr}").as_str()));
         let parsed: serde_json::Value = serde_json::from_str(&req.body).unwrap();
@@ -726,5 +973,69 @@ mod tests {
             .run_tunnel_op(TunnelOp::Start)
             .unwrap_err();
         assert_eq!(err, "当前节点未获准启动");
+    }
+
+    #[test]
+    fn accel_menu_snapshot_formats_all_states() {
+        let reachable = ExitProbeBrief {
+            monitoring: true,
+            reachable: true,
+            rtt_ms: 28.4,
+        };
+        let active = AccelMenuSnapshot::from_status(true, "running", true, 42, &reachable);
+        assert_eq!(active.title, "加速：运行中");
+        assert_eq!(active.action, "关闭加速");
+        assert_eq!(active.dns, "DNS：钉扎 42 个域名");
+        assert_eq!(active.node, "加速节点：可达 28ms");
+
+        let overridden = AccelMenuSnapshot::from_status(true, "dns_overridden", false, 0, &ExitProbeBrief::default());
+        assert_eq!(overridden.title, "加速：已中断");
+        assert_eq!(overridden.action, "重新开启加速");
+        assert_eq!(overridden.node, "加速节点：未监测");
+
+        let paused = AccelMenuSnapshot::from_status(true, "waiting_node", false, 0, &ExitProbeBrief { monitoring: true, reachable: false, rtt_ms: 0.0 });
+        assert_eq!(paused.title, "加速：已暂停");
+        assert_eq!(paused.action, "启动加速");
+        assert_eq!(paused.dns, "DNS：等待加速节点可达");
+        assert_eq!(paused.node, "加速节点：不可达");
+
+        let off = AccelMenuSnapshot::from_status(false, "stopped", false, 0, &ExitProbeBrief::default());
+        assert_eq!(off.title, "加速：未开启");
+        assert_eq!(off.action, "开启加速");
+    }
+
+    #[test]
+    fn toggle_acceleration_sends_install_put_and_apply_with_origin() {
+        let (addr, captured) = spawn_test_server_seq(vec![
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"config":{"enabled":false,"dns_sources":["default"],"custom_dns":[],"custom_domains":["*.example.com"]},"runtime":{"state":"stopped","active":false,"domains":0}}}"#,
+            ),
+            ("200 OK", r#"{"success":true}"#),
+            ("200 OK", r#"{"success":true}"#),
+            ("200 OK", r#"{"success":true}"#),
+        ]);
+        let client = LocalApiClient::new(&addr);
+        let enabled = client.toggle_acceleration().expect("toggle start ok");
+        assert!(enabled);
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 4);
+        assert_eq!(reqs[0].request_line, "GET /api/v1/acceleration/status HTTP/1.1");
+        assert_eq!(reqs[1].request_line, "POST /api/v1/acceleration/install HTTP/1.1");
+        assert_eq!(reqs[2].request_line, "PUT /api/v1/acceleration HTTP/1.1");
+        assert_eq!(reqs[3].request_line, "POST /api/v1/acceleration/apply HTTP/1.1");
+
+        let expected_origin = format!("http://{addr}");
+        for req in reqs.iter() {
+            assert_eq!(req.origin.as_deref(), Some(expected_origin.as_str()));
+        }
+        let put_json: serde_json::Value = serde_json::from_str(&reqs[2].body).unwrap();
+        assert_eq!(put_json["enabled"], serde_json::json!(true));
+        assert_eq!(put_json["dns_enabled"], serde_json::json!(true));
+        assert_eq!(
+            put_json["custom_domains"],
+            serde_json::json!(["*.example.com"])
+        );
     }
 }

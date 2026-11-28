@@ -66,22 +66,25 @@
 
 ---
 
-### 阶段 2：体验增强与桌面能力补齐（后续规划）
+### 阶段 2：体验增强与桌面能力补齐（本次推进）
 
-在阶段 1 稳定运行后，逐步补齐对标 `mynet_tray` 的桌面体验能力：
-1. **开机自启（登录时启动）**：集成 `tauri-plugin-autostart`，与 LaunchAgent / Windows Run 注册表状态同步，状态未知时显式标注而非猜测。
-2. **加速子菜单与状态联动**：接入 `GET /api/v1/acceleration/status` 与 `PUT /api/v1/acceleration` + `POST /api/v1/acceleration/apply`，在托盘提供快捷加速开关与出口节点探活状态。
-3. **虚拟 IP 一键复制 & 状态图标**：按连接态切换托盘模板图标（在线 / 降级 / 异常 / 离线），并在 `overlay_ip` 合法时提供快捷复制项。
-4. **窗口状态记忆与网络断线恢复**：记忆窗口尺寸/位置；若运行中 `mynetd` 重启或断连，自动切回内置诊断页并在服务恢复后自动回到 `/gui/`。
-5. **原生系统通知**：隧道异常、DNS 被外部覆写等关键事件通过系统通知提示，继续遵守文案脱敏与长度截断规则。
+在阶段 1 稳定运行后，补齐对标 `mynet_tray` 的核心桌面体验能力（继续零打扰既有安装器与流水线）：
+1. **开机自启（登录时启动）**：集成 `tauri-plugin-autostart`，与 LaunchAgent / Windows Run 状态同步；读取失败时显式标注「登录时启动（状态未知）」，绝不用未勾选冒充已关闭。
+2. **加速子菜单与状态联动**：接入 `GET /api/v1/acceleration/status`、`POST /api/v1/acceleration/install`、`PUT /api/v1/acceleration`（`enabled` 与 `dns_enabled` 同步下发）与 `POST /api/v1/acceleration/apply`，在托盘提供快捷加速开关、DNS 状态行、出口节点探活摘要与管理入口（`/gui/acceleration`）。
+3. **虚拟 IP 一键复制**：仅认结构化字段 `overlay_ip`（经 `IpAddr` 严格校验），合法时在托盘启用「复制虚拟 IP」并写入系统剪贴板。
+4. **网络断连自动回诊断页与自动恢复**：运行中若连续 2 轮（6 秒）探测到 `mynetd` 离线且主窗口停留在 `/gui/...`，自动切回内置诊断页；诊断页每 5 秒自动静默探活，服务恢复后自动无缝回到 `/gui/`。
 
 ---
 
-### 阶段 3：安装器整合与发布收敛（长期规划）
+### 阶段 3：双形态分发与安装器整合（长期规划）
 
-在阶段 2 经过真机验证并获得发布裁决后，再统一整合到安装包与 CI 流水线：
-1. **CI 构建与签名公证**：在 `.github/workflows/` 新增独立 macOS（arm64/x64 Universal + Developer ID 公证）与 Windows（NSIS / MSI + 代码签名）构建任务，产出附带 `SOURCES.txt` 来源追溯。
-2. **安装器协同**：评估与现有 `macos/build-pkg.sh`、`nsis/mynet-agent.nsi` 的打包形态（独立安装或替换 `mynet_tray`），统一升级迁移路径并处理 `club.mynet.tray` → `club.mynet.desktop` 的自启项清理。
+确立**双形态产品矩阵**，保留 Go 版 `mynet_tray` 不删除，两套形态共享同一套本机 `8096` API 契约：
+- **无头 / 轻量版（Agent / Lite）**：`mynet` + `mynetd` + 可选 Go `mynet_tray`（零 WebView 依赖、体积极小，适用于服务器、路由与轻量终端）。
+- **Desktop 完整版**：`mynet` + `mynetd` + Tauri v2 `MyNet Desktop`（原生窗口 + 融合托盘，面向主流桌面用户）。
+
+在此定位下推进发布收敛：
+1. **CI 构建与签名公证**：在 `.github/workflows/` 新增独立 macOS（arm64/x64 Universal + Developer ID 公证）与 Windows（NSIS / MSI + 代码签名）Desktop 构建任务，产出附带 `SOURCES.txt` 来源追溯。
+2. **安装器协同**：在 `macos/` 与 `nsis/` 中提供 Desktop 版打包目标，与轻量版安装包清晰分流，并在同机切换时妥善处理 `club.mynet.tray` 与 `club.mynet.desktop` 的自启项共存/切换。
 3. **在线更新与渠道管理**：对接 `tauri-plugin-updater` 签名更新清单，与 `mynetd` 版本兼容矩阵联动校验。
 
 ---

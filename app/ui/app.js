@@ -7,6 +7,10 @@
   const browserBtn = document.getElementById("browserBtn");
   const subtitle = document.querySelector(".subtitle");
 
+  const AUTO_RETRY_MS = 5000;
+  let retryTimer = null;
+  let probing = false;
+
   function getInvoke() {
     if (
       window.__TAURI__ &&
@@ -18,17 +22,33 @@
     return null;
   }
 
-  function setProbingState() {
-    subtitle.textContent = "正在连接本机 MyNet 服务…";
-    statusBox.className = "status-box";
-    statusBox.textContent = "正在探测本机 API，请稍候…";
+  function clearAutoRetry() {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function scheduleAutoRetry() {
+    clearAutoRetry();
+    retryTimer = setTimeout(function () {
+      runProbe(true);
+    }, AUTO_RETRY_MS);
+  }
+
+  function setProbingState(isAuto) {
+    if (!isAuto) {
+      subtitle.textContent = "正在连接本机 MyNet 服务…";
+      statusBox.className = "status-box";
+      statusBox.textContent = "正在探测本机 API，请稍候…";
+    }
     retryBtn.disabled = true;
   }
 
   function showDiag(kind, titleText, detailText, guiUrl) {
     subtitle.textContent = titleText;
     statusBox.className = "status-box " + kind;
-    statusBox.textContent = detailText;
+    statusBox.textContent = detailText + "（每 5 秒自动重试）";
     if (guiUrl) {
       apiTarget.textContent = guiUrl;
     }
@@ -37,7 +57,8 @@
     retryBtn.disabled = false;
   }
 
-  async function runProbe() {
+  async function runProbe(isAuto) {
+    if (probing) return;
     const invoke = getInvoke();
     if (!invoke) {
       showDiag(
@@ -49,7 +70,9 @@
       return;
     }
 
-    setProbingState();
+    probing = true;
+    clearAutoRetry();
+    setProbingState(Boolean(isAuto));
 
     try {
       const res = await invoke("probe_local_api");
@@ -73,6 +96,7 @@
           "无法连接到本机 8096 API，请确认 mynetd 服务正在运行。",
         res && res.gui_url
       );
+      scheduleAutoRetry();
     } catch (err) {
       showDiag(
         "error",
@@ -80,11 +104,14 @@
         "调用探活命令失败：" + String(err),
         null
       );
+      scheduleAutoRetry();
+    } finally {
+      probing = false;
     }
   }
 
   retryBtn.addEventListener("click", function () {
-    runProbe();
+    runProbe(false);
   });
 
   browserBtn.addEventListener("click", async function () {
@@ -98,5 +125,5 @@
     }
   });
 
-  runProbe();
+  runProbe(false);
 })();

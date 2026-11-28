@@ -1,3 +1,4 @@
+pub mod clipboard;
 pub mod local_api;
 pub mod navigation;
 pub mod tray;
@@ -5,6 +6,7 @@ pub mod tray;
 use local_api::{LocalApiClient, ProbePayload, PANEL_PATH};
 use std::sync::Arc;
 use tauri::{AppHandle, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
@@ -42,6 +44,10 @@ pub fn run() {
             tray::focus_main_window(app);
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
         .manage(AppState { api })
         .invoke_handler(tauri::generate_handler![probe_local_api, open_in_browser])
         .setup(move |app| {
