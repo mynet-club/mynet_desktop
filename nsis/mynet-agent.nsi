@@ -64,6 +64,15 @@ Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
 
+Function .onInit
+  ; 仅在真正缺少管理员权限时拦截提示（RequestExecutionLevel admin 正常会先弹 UAC）。
+  UserInfo::GetAccountType
+  Pop $0
+  StrCmp $0 "Admin" +3
+    MessageBox MB_ICONSTOP "MyNet 安装需要管理员权限，请右键安装程序选择「以管理员身份运行」。"
+    Abort
+FunctionEnd
+
 ; ── 组件 ──────────────────────────────────────────────────────
 Section "核心组件（必选）" SEC_CORE
   SectionIn RO
@@ -72,13 +81,13 @@ Section "核心组件（必选）" SEC_CORE
   ; SetShellVarContext all 之后 $APPDATA = C:\ProgramData（机器级）。
   SetShellVarContext all
 
-  MessageBox MB_ICONINFORMATION \
-    "MyNet 需要管理员权限，原因：$\r$\n$\r$\n\
-1. 注册系统服务 mynetd（SCM，SYSTEM 账户）$\r$\n\
-2. 创建/管理 TUN 虚拟网卡$\r$\n\
-3. 写入系统路由表与防火墙规则$\r$\n\
-4. 安装到 Program Files$\r$\n$\r$\n\
-节点数据保存在 ProgramData\MyNet，卸载时默认保留。"
+  ; 覆盖升级前先停旧版 mynetd 服务与 $INSTDIR\bin\* 下残余进程（如 mynet_tray），
+  ; 避免 Windows 锁文件导致覆写 mynetd.exe/mynet_tray.exe 失败。
+  ; 按可执行路径过滤，禁止按进程名强杀。
+  nsExec::ExecToLog 'sc stop ${SVC_NAME}'
+  Pop $0
+  Call StopInstalledProcesses
+  Sleep 800
 
   SetOutPath "$INSTDIR\bin"
   File "${SRCDIR}\mynet.exe"
@@ -172,7 +181,7 @@ Section "Uninstall"
   ; —— 不用 taskkill /im（红线：禁止按名字杀进程，同名 mynetd 可能来自别的实例）。
   nsExec::ExecToLog '"$INSTDIR\bin\mynet.exe" uninstall --home "$APPDATA\MyNet" --keep-bin'
   Pop $0
-  nsExec::ExecToLog 'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $$.ExecutablePath -like $\'$INSTDIR\bin\*$\' } | ForEach-Object { Stop-Process -Id $$.ProcessId -Force }"'
+  Call un.StopInstalledProcesses
 
   Delete "$INSTDIR\bin\mynet.exe"
   Delete "$INSTDIR\bin\mynetd.exe"
@@ -198,6 +207,27 @@ Section "Uninstall"
 
   MessageBox MB_ICONINFORMATION "已卸载。$\r$\n节点数据保留在 $APPDATA\MyNet（如需彻底清除请手工删除）。"
 SectionEnd
+
+; ── 停安装目录下残余进程（按可执行路径过滤） ──────────────────
+Function StopInstalledProcesses
+  FileOpen $0 "$TEMP\mynet-stop-procs.ps1" w
+  FileWrite $0 '$$prefix = "$INSTDIR\bin\*"$\r$\n'
+  FileWrite $0 'Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like $$prefix } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\r$\n'
+  FileClose $0
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$TEMP\mynet-stop-procs.ps1"'
+  Pop $0
+  Delete "$TEMP\mynet-stop-procs.ps1"
+FunctionEnd
+
+Function un.StopInstalledProcesses
+  FileOpen $0 "$TEMP\mynet-stop-procs.ps1" w
+  FileWrite $0 '$$prefix = "$INSTDIR\bin\*"$\r$\n'
+  FileWrite $0 'Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like $$prefix } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\r$\n'
+  FileClose $0
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$TEMP\mynet-stop-procs.ps1"'
+  Pop $0
+  Delete "$TEMP\mynet-stop-procs.ps1"
+FunctionEnd
 
 ; ── PATH 增删 ────────────────────────────────────────────────
 ; 为什么写临时 .ps1 再跑：nsExec 的命令行里 PowerShell 的 $ 会被
