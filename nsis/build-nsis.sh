@@ -100,7 +100,8 @@ SIDECAR="${OUTFILE}.SOURCES.txt"
 # sidecar 供 check-installer-sources.sh 在无 7z 环境下复核来源。
 cp "$SOURCES_TXT" "$SIDECAR"
 
-makensis \
+# CI/无桌面环境下默认 locale 可能是 C/POSIX，makensis 处理带 UTF-8 BOM 的中文 .nsi 会报 Bad text encoding
+LC_ALL="${LC_ALL:-en_US.UTF-8}" LANG="${LANG:-en_US.UTF-8}" makensis \
   -DWINTUN_DLL="$WINTUN_DLL" \
   -DVERSION="$VERSION" \
   -DARCH="$arch" \
