@@ -18,6 +18,7 @@ pub const ACCEL_CONFIG_PATH: &str = "/api/v1/acceleration";
 pub const ACCEL_APPLY_PATH: &str = "/api/v1/acceleration/apply";
 
 pub const PANEL_PATH: &str = "/gui/";
+pub const CLOUD_NODES_PATH: &str = "/gui/cloud/nodes";
 pub const DIAG_PATH: &str = "/gui/diagnostics";
 pub const ACCEL_PATH: &str = "/gui/acceleration";
 
@@ -143,6 +144,14 @@ pub struct NodeFact {
     pub process_up: bool,
     pub overlay_ip: Option<String>,
     pub one_line: String,
+    pub tun_iface: String,
+    pub peers_total: usize,
+    pub peers_routed: usize,
+    pub direct_peers: usize,
+    pub relay_peers: usize,
+    pub uptime_sec: u64,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
 }
 
 /// 结合 state + process_up 得出的有效隧道连接态（对齐 mynet_tray/status.go eventFromProbe）。
@@ -257,6 +266,66 @@ impl ProbeOutcome {
                 EffectiveTunnelState::Stopped => "状态：未连接".to_string(),
             },
         }
+    }
+
+    /// 托盘只读「网卡与对端」详情行。
+    pub fn peers_menu_label(&self) -> String {
+        let Self::NodeFact(fact) = self else {
+            return "对端：—".to_string();
+        };
+        if !fact.process_up {
+            return "对端：未连接".to_string();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if !fact.tun_iface.is_empty() {
+            parts.push(format!("网卡 {}", fact.tun_iface));
+        }
+        if fact.peers_total > 0 {
+            let mut s = format!("对端 {}/{}", fact.peers_routed, fact.peers_total);
+            if fact.direct_peers > 0 || fact.relay_peers > 0 {
+                s.push_str(&format!("（直连 {} / 中继 {}）", fact.direct_peers, fact.relay_peers));
+            }
+            parts.push(s);
+        }
+        if parts.is_empty() {
+            "对端：已就绪".to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
+
+    /// 托盘只读「流量与运行时长」详情行。
+    pub fn traffic_menu_label(&self) -> String {
+        let Self::NodeFact(fact) = self else {
+            return "流量：—".to_string();
+        };
+        if !fact.process_up {
+            return "流量：—".to_string();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if fact.rx_bytes > 0 || fact.tx_bytes > 0 {
+            parts.push(format!(
+                "流量 ↓{} ↑{}",
+                format_bytes(fact.rx_bytes),
+                format_bytes(fact.tx_bytes)
+            ));
+        }
+        if let Some(up) = format_uptime(fact.uptime_sec) {
+            parts.push(format!("运行 {up}"));
+        }
+        if parts.is_empty() {
+            "流量：0 B".to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
+
+    /// 当前是否允许执行「刷新路由」。
+    pub fn can_refresh_routes(&self) -> bool {
+        matches!(
+            self,
+            Self::NodeFact(f) if matches!(f.effective_state(), EffectiveTunnelState::Connected | EffectiveTunnelState::Degraded)
+        )
     }
 
     /// 托盘「连接/断开隧道」合并项的文案、可点性与目标动作。
@@ -390,6 +459,14 @@ struct NodeStatusEnvelope {
 }
 
 #[derive(Deserialize)]
+struct PeerRowWire {
+    #[serde(default)]
+    is_self: bool,
+    #[serde(default)]
+    link: String,
+}
+
+#[derive(Deserialize)]
 struct NodeStatusData {
     #[serde(default)]
     state: String,
@@ -399,6 +476,54 @@ struct NodeStatusData {
     process_up: bool,
     #[serde(default)]
     overlay_ip: String,
+    #[serde(default)]
+    tun_iface: String,
+    #[serde(default)]
+    peers_total: usize,
+    #[serde(default)]
+    peers_routed: usize,
+    #[serde(default)]
+    uptime_sec: u64,
+    #[serde(default)]
+    rx_bytes: u64,
+    #[serde(default)]
+    tx_bytes: u64,
+    #[serde(default)]
+    peers: Vec<PeerRowWire>,
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.1} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn format_uptime(sec: u64) -> Option<String> {
+    if sec == 0 {
+        return None;
+    }
+    let d = sec / 86400;
+    let h = (sec % 86400) / 3600;
+    let m = (sec % 3600) / 60;
+    Some(if d > 0 {
+        format!("{d}d {h}h")
+    } else if h > 0 {
+        format!("{h}h {m}m")
+    } else if m > 0 {
+        format!("{m}m")
+    } else {
+        format!("{sec}s")
+    })
 }
 
 #[derive(Deserialize)]
@@ -562,6 +687,18 @@ impl LocalApiClient {
             };
         };
 
+        let mut direct_peers = 0usize;
+        let mut relay_peers = 0usize;
+        for peer in &data.peers {
+            if peer.is_self {
+                continue;
+            }
+            if peer.link.eq_ignore_ascii_case("direct") {
+                direct_peers += 1;
+            } else if peer.link.eq_ignore_ascii_case("relay") {
+                relay_peers += 1;
+            }
+        }
         let state = NodeState::from_wire(&data.state);
         ProbeOutcome::NodeFact(NodeFact {
             raw_state: data.state,
@@ -569,6 +706,14 @@ impl LocalApiClient {
             process_up: data.process_up,
             overlay_ip: valid_overlay_ip(&data.overlay_ip),
             one_line: safe_text(&data.one_line, 96),
+            tun_iface: safe_text(&data.tun_iface, 24),
+            peers_total: data.peers_total,
+            peers_routed: data.peers_routed,
+            direct_peers,
+            relay_peers,
+            uptime_sec: data.uptime_sec,
+            rx_bytes: data.rx_bytes,
+            tx_bytes: data.tx_bytes,
         })
     }
 
@@ -664,6 +809,14 @@ impl LocalApiClient {
     /// 不打 /api/v1/config/connect，不写死驱动名。
     pub fn run_tunnel_op(&self, op: TunnelOp) -> Result<(), String> {
         let payload = CommandRequest { argv: op.argv() };
+        self.post_json_checked(COMMAND_PATH, &payload)
+    }
+
+    /// 托盘快捷刷新本机路由：固定 POST /api/v1/command，argv 为 ["refresh-routes"]。
+    pub fn refresh_routes(&self) -> Result<(), String> {
+        let payload = CommandRequest {
+            argv: &["refresh-routes"],
+        };
         self.post_json_checked(COMMAND_PATH, &payload)
     }
 

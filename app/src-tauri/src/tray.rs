@@ -1,6 +1,7 @@
 use crate::clipboard;
 use crate::local_api::{
-    AccelMenuSnapshot, LocalApiClient, ProbeOutcome, TunnelOp, ACCEL_PATH, DIAG_PATH, PANEL_PATH,
+    AccelMenuSnapshot, LocalApiClient, ProbeOutcome, TunnelOp, ACCEL_PATH, CLOUD_NODES_PATH,
+    DIAG_PATH, PANEL_PATH,
 };
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -15,7 +16,10 @@ const POLL_INTERVAL: Duration = Duration::from_secs(3);
 const DISCONNECT_FALLBACK_THRESHOLD: u8 = 2;
 
 const ID_STATUS: &str = "tray_status";
+const ID_PEERS: &str = "tray_peers";
+const ID_TRAFFIC: &str = "tray_traffic";
 const ID_TOGGLE: &str = "tray_toggle";
+const ID_REFRESH_ROUTES: &str = "tray_refresh_routes";
 const ID_COPY_IP: &str = "tray_copy_ip";
 const ID_ACCEL_SUBMENU: &str = "tray_accel_submenu";
 const ID_ACCEL_STATUS: &str = "tray_accel_status";
@@ -24,6 +28,7 @@ const ID_ACCEL_DNS: &str = "tray_accel_dns";
 const ID_ACCEL_TOGGLE: &str = "tray_accel_toggle";
 const ID_ACCEL_MANAGE: &str = "tray_accel_manage";
 const ID_PANEL: &str = "tray_panel";
+const ID_CLOUD_NODES: &str = "tray_cloud_nodes";
 const ID_DIAG: &str = "tray_diag";
 const ID_AUTOSTART: &str = "tray_autostart";
 const ID_RELOAD: &str = "tray_reload";
@@ -36,13 +41,17 @@ struct TrayState {
     pending_op: Option<TunnelOp>,
     next_op: Option<TunnelOp>,
     overlay_ip: Option<String>,
+    refresh_busy: bool,
     accel_busy: bool,
     consecutive_down: u8,
 }
 
 struct TrayMenuHandles<R: Runtime> {
     status: MenuItem<R>,
+    peers: MenuItem<R>,
+    traffic: MenuItem<R>,
     toggle: MenuItem<R>,
+    refresh_routes: MenuItem<R>,
     copy_ip: MenuItem<R>,
     accel_status: MenuItem<R>,
     accel_node: MenuItem<R>,
@@ -121,8 +130,9 @@ fn apply_probe_to_menu<R: Runtime>(
 ) -> bool {
     let (toggle_label, toggle_enabled, next_op) = outcome.tunnel_action();
     let overlay_ip = outcome.overlay_ip().map(ToString::to_string);
+    let can_refresh = outcome.can_refresh_routes();
 
-    let (is_busy, pending_op, should_fallback) = {
+    let (is_busy, pending_op, refresh_busy, should_fallback) = {
         let mut guard = state.lock().unwrap();
         guard.next_op = next_op;
         guard.overlay_ip = overlay_ip.clone();
@@ -133,10 +143,13 @@ fn apply_probe_to_menu<R: Runtime>(
             guard.consecutive_down = 0;
             false
         };
-        (guard.busy, guard.pending_op, fallback)
+        (guard.busy, guard.pending_op, guard.refresh_busy, fallback)
     };
 
     let _ = handles.status.set_text(outcome.tray_status_label());
+    let _ = handles.peers.set_text(outcome.peers_menu_label());
+    let _ = handles.traffic.set_text(outcome.traffic_menu_label());
+
     if is_busy {
         let label = pending_op.map(|op| op.busy_label()).unwrap_or("处理中…");
         let _ = handles.toggle.set_text(label);
@@ -144,6 +157,14 @@ fn apply_probe_to_menu<R: Runtime>(
     } else {
         let _ = handles.toggle.set_text(toggle_label);
         let _ = handles.toggle.set_enabled(toggle_enabled);
+    }
+
+    if refresh_busy {
+        let _ = handles.refresh_routes.set_text("正在刷新路由…");
+        let _ = handles.refresh_routes.set_enabled(false);
+    } else {
+        let _ = handles.refresh_routes.set_text("刷新路由");
+        let _ = handles.refresh_routes.set_enabled(can_refresh && !is_busy);
     }
 
     match overlay_ip {
@@ -180,7 +201,11 @@ fn apply_accel_to_menu<R: Runtime>(
 
 pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, ID_STATUS, "状态：正在检查…", false, None::<&str>)?;
+    let peers = MenuItem::with_id(app, ID_PEERS, "对端：—", false, None::<&str>)?;
+    let traffic = MenuItem::with_id(app, ID_TRAFFIC, "流量：—", false, None::<&str>)?;
     let toggle = MenuItem::with_id(app, ID_TOGGLE, "连接隧道", false, None::<&str>)?;
+    let refresh_routes =
+        MenuItem::with_id(app, ID_REFRESH_ROUTES, "刷新路由", false, None::<&str>)?;
     let copy_ip = MenuItem::with_id(app, ID_COPY_IP, "复制虚拟 IP（无）", false, None::<&str>)?;
 
     let accel_status =
@@ -208,7 +233,9 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         ],
     )?;
 
+    // 所有页面入口均直接在 Tauri App 窗口内响应，不跳外部浏览器。
     let panel = MenuItem::with_id(app, ID_PANEL, "打开主面板", true, None::<&str>)?;
+    let cloud_nodes = MenuItem::with_id(app, ID_CLOUD_NODES, "我的设备", true, None::<&str>)?;
     let diag = MenuItem::with_id(app, ID_DIAG, "查看诊断", true, None::<&str>)?;
     let autostart = MenuItem::with_id(
         app,
@@ -229,11 +256,15 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         app,
         &[
             &status,
+            &peers,
+            &traffic,
             &sep1,
             &toggle,
+            &refresh_routes,
             &copy_ip,
             &sep2,
             &panel,
+            &cloud_nodes,
             &diag,
             &accel_submenu,
             &sep3,
@@ -246,7 +277,10 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
 
     let handles = Arc::new(TrayMenuHandles {
         status,
+        peers,
+        traffic,
         toggle,
+        refresh_routes,
         copy_ip,
         accel_status,
         accel_node,
@@ -259,6 +293,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         pending_op: None,
         next_op: None,
         overlay_ip: None,
+        refresh_busy: false,
         accel_busy: false,
         consecutive_down: 0,
     }));
@@ -307,6 +342,34 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                     });
                 }
             }
+            ID_REFRESH_ROUTES => {
+                let should_run = {
+                    let mut guard = click_state.lock().unwrap();
+                    if guard.busy || guard.refresh_busy {
+                        false
+                    } else {
+                        guard.refresh_busy = true;
+                        true
+                    }
+                };
+                if should_run {
+                    let _ = click_handles.refresh_routes.set_text("正在刷新路由…");
+                    let _ = click_handles.refresh_routes.set_enabled(false);
+
+                    let worker_api = Arc::clone(&click_api);
+                    let worker_handles = Arc::clone(&click_handles);
+                    let worker_state = Arc::clone(&click_state);
+                    thread::spawn(move || {
+                        let _ = worker_api.refresh_routes();
+                        let outcome = worker_api.probe_node_status();
+                        {
+                            let mut guard = worker_state.lock().unwrap();
+                            guard.refresh_busy = false;
+                        }
+                        apply_probe_to_menu(&worker_handles, &worker_state, &outcome);
+                    });
+                }
+            }
             ID_COPY_IP => {
                 let ip = click_state.lock().unwrap().overlay_ip.clone();
                 if let Some(ip) = ip {
@@ -349,6 +412,10 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             }
             ID_PANEL => {
                 let url = click_api.route_url(PANEL_PATH);
+                navigate_main_window(app_handle, &url);
+            }
+            ID_CLOUD_NODES => {
+                let url = click_api.route_url(CLOUD_NODES_PATH);
                 navigate_main_window(app_handle, &url);
             }
             ID_DIAG => {
