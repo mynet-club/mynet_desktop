@@ -1,4 +1,5 @@
 pub mod clipboard;
+pub mod daemon;
 pub mod local_api;
 pub mod navigation;
 pub mod tray;
@@ -19,6 +20,17 @@ async fn probe_local_api(state: State<'_, AppState>) -> Result<ProbePayload, Str
     tauri::async_runtime::spawn_blocking(move || api.probe_payload())
         .await
         .map_err(|e| format!("probe task join error: {e}"))
+}
+
+#[tauri::command]
+async fn start_local_service(state: State<'_, AppState>) -> Result<ProbePayload, String> {
+    let api = Arc::clone(&state.api);
+    tauri::async_runtime::spawn_blocking(move || {
+        daemon::ensure_mynetd_running(&api)?;
+        Ok(api.probe_payload())
+    })
+    .await
+    .map_err(|e| format!("start service task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -49,7 +61,11 @@ pub fn run() {
             None,
         ))
         .manage(AppState { api })
-        .invoke_handler(tauri::generate_handler![probe_local_api, open_in_browser])
+        .invoke_handler(tauri::generate_handler![
+            probe_local_api,
+            start_local_service,
+            open_in_browser
+        ])
         .setup(move |app| {
             let nav_handle = app.handle().clone();
             let nav_api_base = setup_api.base().to_string();

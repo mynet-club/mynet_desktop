@@ -1,4 +1,5 @@
 use crate::clipboard;
+use crate::daemon;
 use crate::local_api::{
     AccelMenuSnapshot, LocalApiClient, ProbeOutcome, TunnelOp, ACCEL_PATH, CLOUD_NODES_PATH,
     DIAG_PATH, PANEL_PATH,
@@ -40,6 +41,8 @@ struct TrayState {
     busy: bool,
     pending_op: Option<TunnelOp>,
     next_op: Option<TunnelOp>,
+    service_down: bool,
+    starting_service: bool,
     overlay_ip: Option<String>,
     refresh_busy: bool,
     accel_busy: bool,
@@ -132,25 +135,39 @@ fn apply_probe_to_menu<R: Runtime>(
     let overlay_ip = outcome.overlay_ip().map(ToString::to_string);
     let can_refresh = outcome.can_refresh_routes();
 
-    let (is_busy, pending_op, refresh_busy, should_fallback) = {
+    let is_service_down = matches!(outcome, ProbeOutcome::ServiceDown);
+    let (is_busy, pending_op, starting_service, refresh_busy, should_fallback) = {
         let mut guard = state.lock().unwrap();
         guard.next_op = next_op;
+        guard.service_down = is_service_down;
         guard.overlay_ip = overlay_ip.clone();
-        let fallback = if matches!(outcome, ProbeOutcome::ServiceDown) {
+        let fallback = if is_service_down {
             guard.consecutive_down = guard.consecutive_down.saturating_add(1);
             guard.consecutive_down == DISCONNECT_FALLBACK_THRESHOLD
         } else {
             guard.consecutive_down = 0;
             false
         };
-        (guard.busy, guard.pending_op, guard.refresh_busy, fallback)
+        (
+            guard.busy,
+            guard.pending_op,
+            guard.starting_service,
+            guard.refresh_busy,
+            fallback,
+        )
     };
 
     let _ = handles.status.set_text(outcome.tray_status_label());
     let _ = handles.peers.set_text(outcome.peers_menu_label());
     let _ = handles.traffic.set_text(outcome.traffic_menu_label());
 
-    if is_busy {
+    if starting_service {
+        let _ = handles.toggle.set_text("正在启动本机服务…");
+        let _ = handles.toggle.set_enabled(false);
+    } else if is_service_down {
+        let _ = handles.toggle.set_text("启动本机服务");
+        let _ = handles.toggle.set_enabled(true);
+    } else if is_busy {
         let label = pending_op.map(|op| op.busy_label()).unwrap_or("处理中…");
         let _ = handles.toggle.set_text(label);
         let _ = handles.toggle.set_enabled(false);
@@ -292,6 +309,8 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         busy: false,
         pending_op: None,
         next_op: None,
+        service_down: false,
+        starting_service: false,
         overlay_ip: None,
         refresh_busy: false,
         accel_busy: false,
@@ -310,20 +329,39 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         .show_menu_on_left_click(true)
         .on_menu_event(move |app_handle, event| match event.id().as_ref() {
             ID_TOGGLE => {
-                let op_opt = {
+                let (start_svc, op_opt) = {
                     let mut guard = click_state.lock().unwrap();
-                    if guard.busy {
-                        None
+                    if guard.starting_service || guard.busy {
+                        (false, None)
+                    } else if guard.service_down {
+                        guard.starting_service = true;
+                        (true, None)
                     } else if let Some(op) = guard.next_op {
                         guard.busy = true;
                         guard.pending_op = Some(op);
-                        Some(op)
+                        (false, Some(op))
                     } else {
-                        None
+                        (false, None)
                     }
                 };
 
-                if let Some(op) = op_opt {
+                if start_svc {
+                    let _ = click_handles.toggle.set_text("正在启动本机服务…");
+                    let _ = click_handles.toggle.set_enabled(false);
+
+                    let worker_api = Arc::clone(&click_api);
+                    let worker_handles = Arc::clone(&click_handles);
+                    let worker_state = Arc::clone(&click_state);
+                    thread::spawn(move || {
+                        let _ = daemon::ensure_mynetd_running(&worker_api);
+                        let outcome = worker_api.probe_node_status();
+                        {
+                            let mut guard = worker_state.lock().unwrap();
+                            guard.starting_service = false;
+                        }
+                        apply_probe_to_menu(&worker_handles, &worker_state, &outcome);
+                    });
+                } else if let Some(op) = op_opt {
                     let _ = click_handles.toggle.set_text(op.busy_label());
                     let _ = click_handles.toggle.set_enabled(false);
 

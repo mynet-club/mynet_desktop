@@ -126,12 +126,13 @@
       <div id="statusBox" class="status-box">正在探测本机 API，请稍候…</div>
       <p class="meta">目标地址：<code id="apiTarget">检测中…</code></p>
       <ul id="diagTips" class="tips hidden">
-        <li>请确认本机守护进程 <code>mynetd</code> 已安装并正在运行。</li>
+        <li>点击「启动本机服务」将通过系统服务管理器拉起 <code>mynetd</code>（首次可能需要管理员授权）。</li>
         <li>若使用自定义地址，请检查环境变量 <code>MYNET_LOCAL_API</code>。</li>
-        <li>服务恢复后点击「重试连接」即可进入主面板。</li>
+        <li>服务就绪后将自动进入主面板，无需手动刷新。</li>
       </ul>
       <div id="actions" class="actions hidden">
-        <button id="retryBtn" class="btn-primary" type="button">重试连接</button>
+        <button id="startServiceBtn" class="btn-primary" type="button">启动本机服务</button>
+        <button id="retryBtn" class="btn-secondary" type="button">重试连接</button>
         <button id="browserBtn" class="btn-secondary" type="button">在浏览器中打开</button>
       </div>
     </main>
