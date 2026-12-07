@@ -72,8 +72,8 @@ pub fn run() {
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("MyNet Desktop")
-                .inner_size(1180.0, 780.0)
-                .min_inner_size(860.0, 600.0)
+                .inner_size(1160.0, 740.0)
+                .min_inner_size(840.0, 580.0)
                 .center()
                 .on_navigation(move |url| {
                     if navigation::is_allowed_navigation(url, &nav_api_base) {
