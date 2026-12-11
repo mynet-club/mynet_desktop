@@ -2,7 +2,7 @@ use crate::clipboard;
 use crate::daemon;
 use crate::local_api::{
     AccelMenuSnapshot, LocalApiClient, ProbeOutcome, TunnelOp, ACCEL_PATH, CLOUD_NODES_PATH,
-    DIAG_PATH, PANEL_PATH,
+    DIAG_PATH, PANEL_PATH, PRO_PANEL_PATH,
 };
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -29,6 +29,7 @@ const ID_ACCEL_DNS: &str = "tray_accel_dns";
 const ID_ACCEL_TOGGLE: &str = "tray_accel_toggle";
 const ID_ACCEL_MANAGE: &str = "tray_accel_manage";
 const ID_PANEL: &str = "tray_panel";
+const ID_PRO_PANEL: &str = "tray_pro_panel";
 const ID_CLOUD_NODES: &str = "tray_cloud_nodes";
 const ID_DIAG: &str = "tray_diag";
 const ID_AUTOSTART: &str = "tray_autostart";
@@ -250,8 +251,9 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         ],
     )?;
 
-    // 所有页面入口均直接在 Tauri App 窗口内响应，不跳外部浏览器。
-    let panel = MenuItem::with_id(app, ID_PANEL, "打开主面板", true, None::<&str>)?;
+    // 所有页面入口均直接在 Tauri App 窗口内响应，不跳外部浏览器；默认主面板为极致版（/gui/lite）。
+    let panel = MenuItem::with_id(app, ID_PANEL, "打开主面板（极致版）", true, None::<&str>)?;
+    let pro_panel = MenuItem::with_id(app, ID_PRO_PANEL, "专业控制台", true, None::<&str>)?;
     let cloud_nodes = MenuItem::with_id(app, ID_CLOUD_NODES, "我的设备", true, None::<&str>)?;
     let diag = MenuItem::with_id(app, ID_DIAG, "查看诊断", true, None::<&str>)?;
     let autostart = MenuItem::with_id(
@@ -281,6 +283,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             &copy_ip,
             &sep2,
             &panel,
+            &pro_panel,
             &cloud_nodes,
             &diag,
             &accel_submenu,
@@ -450,6 +453,10 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             }
             ID_PANEL => {
                 let url = click_api.route_url(PANEL_PATH);
+                navigate_main_window(app_handle, &url);
+            }
+            ID_PRO_PANEL => {
+                let url = click_api.route_url(PRO_PANEL_PATH);
                 navigate_main_window(app_handle, &url);
             }
             ID_CLOUD_NODES => {

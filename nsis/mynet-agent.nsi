@@ -33,7 +33,11 @@
   !define OUTFILE "mynet_agent_windows_${ARCH}_${VERSION}.exe"
 !endif
 
-!define PRODUCT_NAME    "MyNet Agent"
+!ifdef DESKTOP_EXE
+  !define PRODUCT_NAME  "MyNet Desktop"
+!else
+  !define PRODUCT_NAME  "MyNet Lite"
+!endif
 !define PRODUCT_PUBLISHER "MyNet Club"
 !define PRODUCT_DIR     "MyNet"
 ; SCM 服务名（由 `mynet install` 注册/管理；sc query mynetd 可见）
@@ -89,26 +93,46 @@ Section "核心组件（必选）" SEC_CORE
   Call StopInstalledProcesses
   Sleep 800
 
+  ; 清理旧版 driver\gnb\bin 遗留（D4-E 后 gnb 与 wintun.dll 统一落 $INSTDIR\bin）
+  Delete "$INSTDIR\driver\gnb\bin\wintun.dll"
+  Delete "$INSTDIR\driver\gnb\bin\gnb.exe"
+  Delete "$INSTDIR\driver\gnb\bin\gnb_ctl.exe"
+  Delete "$INSTDIR\driver\gnb\bin\gnb_crypto.exe"
+  Delete "$INSTDIR\driver\gnb\bin\gnb_es.exe"
+  RMDir  "$INSTDIR\driver\gnb\bin"
+  RMDir  "$INSTDIR\driver\gnb"
+  RMDir  "$INSTDIR\driver"
+
   SetOutPath "$INSTDIR\bin"
   File "${SRCDIR}\mynet.exe"
   File "${SRCDIR}\mynetd.exe"
-  ; ⚠️ 客户端包**不含** mynet_gateway —— 它是**服务端**组件（见 mynet_agent/scripts/pack.sh）。
-  ; 此前这里无条件 File mynet_gateway.exe，而 `make dist` 从不产出它 → makensis 编译即失败
-  ; （2026-10-11 首次发布实测）。
+  ; D4-E 标准位：gnb 四件套与 wintun.dll 统一落 $INSTDIR\bin（同目录满足 wintun.dll 加载）
+  File "${WINTUN_DLL}"
+!ifdef GNB_DIR
+  File "${GNB_DIR}\gnb.exe"
+  File /nonfatal "${GNB_DIR}\gnb_ctl.exe"
+  File /nonfatal "${GNB_DIR}\gnb_crypto.exe"
+  File /nonfatal "${GNB_DIR}\gnb_es.exe"
+!endif
+!ifdef DESKTOP_EXE
+  ; 完整桌面版与 Lite 托盘互斥：移除旧 Lite 托盘及自启项，防止双托盘
+  Delete "$INSTDIR\bin\mynet_tray.exe"
+  Delete "$SMPROGRAMS\MyNet\MyNet 面板.lnk"
+  Delete "$SMPROGRAMS\MyNet\MyNet 托盘.lnk"
+  nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v MyNetTray /f'
+  Pop $0
+  File "/oname=mynet-desktop.exe" "${DESKTOP_EXE}"
+!else
+  ; Lite 托盘版与完整桌面版互斥：移除旧 Desktop 客户端及快捷方式
+  Delete "$INSTDIR\bin\mynet-desktop.exe"
+  Delete "$SMPROGRAMS\MyNet\MyNet Desktop.lnk"
+  Delete "$DESKTOP\MyNet Desktop.lnk"
   File /nonfatal "${SRCDIR}\mynet_tray.exe"
+!endif
 
   ; 来源记录（DC-3）：SOURCES.txt 随包落 $INSTDIR，装完可核对多仓 SHA。
-  ; 缺文件时 makensis **编译即失败**（无 /nonfatal）—— 不产出无来源可复核的包。
   SetOutPath "$INSTDIR"
   File "${SRCDIR}\SOURCES.txt"
-
-  ; 驱动依赖（A 层文件交付）：wintun.dll 必须与 gnb.exe **同目录** —— gnb 用
-  ; LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_APPLICATION_DIR)。实测 gnb.exe 在
-  ; $INSTDIR\driver\gnb\bin，故 DLL 落同处。
-  ; 无 /nonfatal：缺 DLL 时 makensis **编译即失败** —— 不产出装上去必崩的包。
-  ; 来源/SHA 见 nsis/wintun-provenance.md；取件用 scripts/fetch-wintun.sh。
-  SetOutPath "$INSTDIR\driver\gnb\bin"
-  File "${WINTUN_DLL}"
 
   ; MYNET_HOME 默认放 ProgramData（可写，服务/用户都能落状态）
   CreateDirectory "$APPDATA\MyNet\conf"
@@ -133,11 +157,16 @@ Section "核心组件（必选）" SEC_CORE
   ; 直接读写 HKLM\...\Session Manager\Environment\Path，makensis 开箱能用。
   Call AddToPath
 
-  ; 开始菜单：面板 + 托盘
+  ; 开始菜单与桌面快捷方式
   CreateDirectory "$SMPROGRAMS\MyNet"
+!ifdef DESKTOP_EXE
+  CreateShortCut "$SMPROGRAMS\MyNet\MyNet Desktop.lnk" "$INSTDIR\bin\mynet-desktop.exe"
+  CreateShortCut "$DESKTOP\MyNet Desktop.lnk" "$INSTDIR\bin\mynet-desktop.exe"
+!else
   CreateShortCut "$SMPROGRAMS\MyNet\MyNet 面板.lnk" "http://${LOCAL_API}/"
   IfFileExists "$INSTDIR\bin\mynet_tray.exe" 0 +2
     CreateShortCut "$SMPROGRAMS\MyNet\MyNet 托盘.lnk" "$INSTDIR\bin\mynet_tray.exe"
+!endif
 SectionEnd
 
 Section /o "配置网关地址" SEC_GW
@@ -170,6 +199,9 @@ Section "立即启动" SEC_START
   !endif
   nsExec::ExecToLog '"$INSTDIR\bin\mynet.exe" install --gateways "$1" --prefix "$INSTDIR" --home "$APPDATA\MyNet"'
   Pop $0
+!ifdef DESKTOP_EXE
+  Exec '"$INSTDIR\bin\mynet-desktop.exe"'
+!endif
 SectionEnd
 
 ; ── 卸载 ──────────────────────────────────────────────────────
@@ -186,14 +218,28 @@ Section "Uninstall"
   Delete "$INSTDIR\bin\mynet.exe"
   Delete "$INSTDIR\bin\mynetd.exe"
   Delete "$INSTDIR\bin\mynet_tray.exe"
+  Delete "$INSTDIR\bin\mynet-desktop.exe"
+  Delete "$INSTDIR\bin\wintun.dll"
+  Delete "$INSTDIR\bin\gnb.exe"
+  Delete "$INSTDIR\bin\gnb_ctl.exe"
+  Delete "$INSTDIR\bin\gnb_crypto.exe"
+  Delete "$INSTDIR\bin\gnb_es.exe"
   Delete "$INSTDIR\bin\webui.html"   ; 旧版落盘件，卸载清遗留（G1-c 后产物不再带）
   Delete "$INSTDIR\SOURCES.txt"      ; 来源记录（DC-3）
   Delete "$INSTDIR\driver\gnb\bin\wintun.dll"
+  Delete "$INSTDIR\driver\gnb\bin\gnb.exe"
+  Delete "$INSTDIR\driver\gnb\bin\gnb_ctl.exe"
+  Delete "$INSTDIR\driver\gnb\bin\gnb_crypto.exe"
+  Delete "$INSTDIR\driver\gnb\bin\gnb_es.exe"
   RMDir  "$INSTDIR\driver\gnb\bin"
+  RMDir  "$INSTDIR\driver\gnb"
+  RMDir  "$INSTDIR\driver"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir  "$INSTDIR\bin"
   RMDir  "$INSTDIR\etc"
   RMDir  "$INSTDIR"
+  Delete "$SMPROGRAMS\MyNet\MyNet Desktop.lnk"
+  Delete "$DESKTOP\MyNet Desktop.lnk"
   Delete "$SMPROGRAMS\MyNet\MyNet 面板.lnk"
   Delete "$SMPROGRAMS\MyNet\MyNet 托盘.lnk"
   RMDir  "$SMPROGRAMS\MyNet"

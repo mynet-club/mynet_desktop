@@ -4,8 +4,8 @@
 # 不停的话：mynetd 正在被占用 → 装到一半失败；或 bootstrap 时报
 # "service already loaded"。失败**不阻断安装**（首次安装本来就没有服务）。
 #
-# 两个 label 都要停：legacy `club.mynet.mynetd`（旧版 pkg 自装的）与
-# `com.mynet.mynetd`（`mynet install` 写的）。迁移期两者可能并存。
+# 两个 label 都要停：规范名 `club.mynet.mynetd`（`mynet install` 写的）与
+# legacy `com.mynet.mynetd`（历史版本写的）。迁移期两者可能并存。
 set -u
 
 for LABEL in club.mynet.mynetd com.mynet.mynetd; do

@@ -63,7 +63,7 @@ mynet config import mynet-config-….tar.gz               # 导入；自动打 p
 | 平台 | 安装包 | 怎么装 | 常驻形态 |
 |---|---|---|---|
 | **Linux** | `.tgz` | 解压 + `sudo ./mynet install` | systemd（`mynetd.service` + `mynet_gnb.service`） |
-| **macOS** | `.dmg`（内含 `.pkg`） | 双击 pkg 向导 | launchd（`com.mynet.mynetd`） |
+| **macOS** | `.dmg`（内含 `.pkg`） | 双击 pkg 向导 | launchd（`club.mynet.mynetd`） |
 | **Windows** | `.exe`（NSIS） | 双击安装向导 | 计划任务 `MyNetd`（onstart + SYSTEM） |
 
 ---
@@ -165,7 +165,7 @@ sh mynet_desktop/macos/build-dmg.sh \
   └ Contents/MacOS/MyNet                      # 就是 mynet_tray 二进制
 /Library/LaunchAgents/club.mynet.tray.plist   # 托盘登录自启（gui 域，由 mynet install 写入）
 /opt/mynet/bin/{mynet,mynetd,mynet_gateway}   # WebUI 已 embed 进 mynetd，无 webui.html
-/Library/LaunchDaemons/com.mynet.mynetd.plist
+/Library/LaunchDaemons/club.mynet.mynetd.plist
 /opt/mynet/              节点状态与配置（卸载默认保留）
 /var/log/mynet/mynetd.{log,err}
 ```
@@ -185,8 +185,8 @@ job 一旦被 disable 过（历史卸载、或者有测试碰过真实 launchctl
 ### 卸载
 
 ```bash
-sudo launchctl bootout system/com.mynet.mynetd
-sudo rm -f /Library/LaunchDaemons/com.mynet.mynetd.plist
+sudo launchctl bootout system/club.mynet.mynetd
+sudo rm -f /Library/LaunchDaemons/club.mynet.mynetd.plist
 launchctl bootout gui/$(id -u)/club.mynet.tray
 sudo rm -f /Library/LaunchAgents/club.mynet.tray.plist
 sudo rm -rf /Applications/MyNet.app
@@ -197,7 +197,7 @@ sudo rm -rf /opt/mynet
 ### 验证
 
 ```bash
-sudo launchctl print system/com.mynet.mynetd | head
+sudo launchctl print system/club.mynet.mynetd | head
 tail -f /var/log/mynet/mynetd.log
 ```
 
@@ -270,7 +270,7 @@ sudo mynet setup --vpn-type gnb --back-pub <back 公钥 hex>
 
 # 3) 重启常驻进程，触发：拉 bundle → 渲染驱动配置 → 装路由
 sudo systemctl restart mynetd          # Linux
-sudo launchctl kickstart -k system/com.mynet.mynetd   # macOS
+sudo launchctl kickstart -k system/club.mynet.mynetd   # macOS
 # Windows：mynet service restart
 ```
 

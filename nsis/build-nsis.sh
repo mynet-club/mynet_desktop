@@ -23,11 +23,6 @@ VERSION=${2:-v0.0.0-dev}
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 
-if ! command -v makensis >/dev/null 2>&1; then
-  echo "✗ 找不到 makensis。装法见本脚本头注释。" >&2
-  exit 1
-fi
-
 # 接受解压后的目录或直接指向 dist 下的文件夹
 if [ -d "$SRCDIR" ]; then
   SRC=$(cd "$SRCDIR" && pwd)
@@ -57,6 +52,11 @@ done
 SOURCES_TXT="$SRC/SOURCES.txt"
 if [ ! -s "$SOURCES_TXT" ]; then
   echo "✗ 缺 $SOURCES_TXT —— agent dist 必须带 SOURCES.txt（build-sources.sh 产出）" >&2
+  exit 1
+fi
+
+if ! command -v makensis >/dev/null 2>&1; then
+  echo "✗ 找不到 makensis。装法见本脚本头注释。" >&2
   exit 1
 fi
 
@@ -91,9 +91,30 @@ if [ "$(head -c 3 "$NSI" | od -An -tx1 | tr -d ' \n')" != efbbbf ]; then
   exit 1
 fi
 
+DESKTOP_EXE=${DESKTOP_EXE:-}
+GNB_DIR=${GNB_DIR:-}
+if [ -n "$DESKTOP_EXE" ]; then
+  if [ ! -f "$DESKTOP_EXE" ]; then
+    echo "✗ DESKTOP_EXE 不存在: $DESKTOP_EXE" >&2
+    exit 1
+  fi
+  DESKTOP_EXE="$(cd "$(dirname "$DESKTOP_EXE")" && pwd)/$(basename "$DESKTOP_EXE")"
+fi
+if [ -n "$GNB_DIR" ]; then
+  if [ ! -f "$GNB_DIR/gnb.exe" ]; then
+    echo "✗ GNB_DIR 缺少 gnb.exe: $GNB_DIR" >&2
+    exit 1
+  fi
+  GNB_DIR=$(cd "$GNB_DIR" && pwd)
+fi
+
 OUT_DIR="$ROOT/dist"
 mkdir -p "$OUT_DIR"
-OUTFILE="$OUT_DIR/mynet_agent_windows_${arch}_${VERSION}.exe"
+if [ -n "$DESKTOP_EXE" ]; then
+  OUTFILE="$OUT_DIR/mynet_desktop_windows_${arch}_${VERSION}.exe"
+else
+  OUTFILE="$OUT_DIR/mynet_lite_windows_${arch}_${VERSION}.exe"
+fi
 SIDECAR="${OUTFILE}.SOURCES.txt"
 
 # 先写 sidecar 再编包：任一步失败都不留可发布的半包（半成品 exe 也不留）。
@@ -101,13 +122,19 @@ SIDECAR="${OUTFILE}.SOURCES.txt"
 cp "$SOURCES_TXT" "$SIDECAR"
 
 # CI/无桌面环境下默认 locale 可能是 C/POSIX，makensis 处理带 UTF-8 BOM 的中文 .nsi 会报 Bad text encoding
-LC_ALL="${LC_ALL:-en_US.UTF-8}" LANG="${LANG:-en_US.UTF-8}" makensis \
+set -- \
   -DWINTUN_DLL="$WINTUN_DLL" \
   -DVERSION="$VERSION" \
   -DARCH="$arch" \
   -DSRCDIR="$SRC" \
-  -DOUTFILE="$OUTFILE" \
-  "$NSI"
+  -DOUTFILE="$OUTFILE"
+if [ -n "$DESKTOP_EXE" ]; then
+  set -- "$@" -DDESKTOP_EXE="$DESKTOP_EXE"
+fi
+if [ -n "$GNB_DIR" ]; then
+  set -- "$@" -DGNB_DIR="$GNB_DIR"
+fi
+LC_ALL="${LC_ALL:-en_US.UTF-8}" LANG="${LANG:-en_US.UTF-8}" makensis "$@" "$NSI"
 
 if [ ! -s "$OUTFILE" ]; then
   echo "✗ makensis 退出成功但没产出 $OUTFILE" >&2

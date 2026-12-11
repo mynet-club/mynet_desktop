@@ -3,8 +3,8 @@
 #
 # 为什么不再自己写 launchd：系统能力（plist / env / detector / enable）只归执行器
 # （mynet / mynetd）。pkg 是薄壳 —— 即合同 §1「系统登记只有一个 owner：mynet install」。
-# 旧版曾在 payload 里塞 club.mynet.mynetd.plist 并自行 bootstrap；现统一由
-# `mynet install` 写 com.mynet.mynetd.plist，旧 label 在本步清除（迁移）。
+# 域名为 mynet.club，统一由 `mynet install` 写 club.mynet.mynetd.plist；
+# 历史 com.mynet.mynetd.plist 在本步保留网关配置后清除（迁移）。
 #
 # 布局：PREFIX=/opt/mynet，HOME=/opt/mynet（2026-10-14 定稿）。
 # 缺 mynetd 必须失败 —— 静默装空壳是 V2-9 同源教训。
@@ -12,7 +12,7 @@ set -u
 
 PREFIX=/opt/mynet
 MYNET_HOME=/opt/mynet
-LEGACY_LABEL=club.mynet.mynetd
+LEGACY_LABEL=com.mynet.mynetd
 LEGACY_PLIST=/Library/LaunchDaemons/${LEGACY_LABEL}.plist
 BIN=$PREFIX/bin/mynetd
 GW_DEFAULT='wss://gw.mynet.club/v1/node/connect'
@@ -26,20 +26,22 @@ install -d -m 0755 /var/log/mynet
 install -d -m 0700 "$MYNET_HOME/conf" "$MYNET_HOME/var"
 chown -R root:wheel "$PREFIX" "$MYNET_HOME" /var/log/mynet 2>/dev/null || true
 
-# 迁移：清掉旧版 pkg 自装的 legacy label/plist，避免双 daemon
-launchctl bootout "system/${LEGACY_LABEL}" 2>/dev/null || true
-rm -f "$LEGACY_PLIST"
-
-# gateways 解析顺序（升级不换网络入口）
+# gateways 解析顺序（升级不换网络入口；先读旧 plist 再清理）
 GW=""
 if [ -f "$PREFIX/etc/mynetd.env" ]; then
   GW=$(sed -n 's/^MYNET_GATEWAYS=//p' "$PREFIX/etc/mynetd.env" | head -1)
 fi
-if [ -z "$GW" ] && [ -f /Library/LaunchDaemons/com.mynet.mynetd.plist ]; then
-  GW=$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MYNET_GATEWAYS' \
-        /Library/LaunchDaemons/com.mynet.mynetd.plist 2>/dev/null || true)
-fi
+for _pl in /Library/LaunchDaemons/club.mynet.mynetd.plist "$LEGACY_PLIST"; do
+  if [ -z "$GW" ] && [ -f "$_pl" ]; then
+    GW=$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MYNET_GATEWAYS' \
+          "$_pl" 2>/dev/null || true)
+  fi
+done
 [ -n "$GW" ] || GW="$GW_DEFAULT"
+
+# 迁移：清掉历史 com.mynet.mynetd，避免双 daemon
+launchctl bootout "system/${LEGACY_LABEL}" 2>/dev/null || true
+rm -f "$LEGACY_PLIST"
 
 export MYNET_HOME
 "$PREFIX/bin/mynet" install --gateways "$GW" --prefix "$PREFIX" --home "$MYNET_HOME"
@@ -68,5 +70,5 @@ fi
 if [ -x "$PREFIX/bin/mynet_tray" ]; then
   echo "postinstall: 托盘在 $PREFIX/bin/mynet_tray（MyNet.app 已在应用程序/启动台）"
 fi
-echo "postinstall: 服务由 mynet install 装配（label com.mynet.mynetd，log: /var/log/mynet/mynetd.log）"
+echo "postinstall: 服务由 mynet install 装配（label club.mynet.mynetd，log: /var/log/mynet/mynetd.log）"
 exit 0

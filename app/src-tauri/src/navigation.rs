@@ -70,6 +70,7 @@ mod tests {
             "http://tauri.localhost/index.html".to_string(),
             "https://tauri.localhost/".to_string(),
             format!("http://{host}:8096/gui/"),
+            format!("http://{host}:8096/gui/lite"),
             format!("http://{host}:8096/gui/diagnostics"),
             format!("http://{host}:8096/gui/acceleration"),
             "http://localhost:8096/gui/".to_string(),

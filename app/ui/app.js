@@ -190,7 +190,7 @@
     const invoke = getInvoke();
     if (!invoke) return;
     try {
-      await invoke("open_in_browser", { path: "/gui/" });
+      await invoke("open_in_browser", { path: "/gui/lite" });
     } catch (err) {
       statusBox.className = "status-box error";
       statusBox.textContent = "打开浏览器失败：" + String(err);

@@ -3,6 +3,7 @@ pub mod daemon;
 pub mod local_api;
 pub mod navigation;
 pub mod tray;
+pub mod tray_lock;
 
 use local_api::{LocalApiClient, ProbePayload, PANEL_PATH};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub api: Arc<LocalApiClient>,
+    _tray_lock: Option<tray_lock::TrayLock>,
 }
 
 #[tauri::command]
@@ -50,6 +52,7 @@ fn open_in_browser(
 pub fn run() {
     let api = Arc::new(LocalApiClient::from_env());
     let setup_api = Arc::clone(&api);
+    let tray_lock = tray_lock::acquire_or_takeover();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -60,7 +63,10 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             None,
         ))
-        .manage(AppState { api })
+        .manage(AppState {
+            api,
+            _tray_lock: tray_lock,
+        })
         .invoke_handler(tauri::generate_handler![
             probe_local_api,
             start_local_service,

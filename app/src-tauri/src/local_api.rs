@@ -17,7 +17,8 @@ pub const ACCEL_INSTALL_PATH: &str = "/api/v1/acceleration/install";
 pub const ACCEL_CONFIG_PATH: &str = "/api/v1/acceleration";
 pub const ACCEL_APPLY_PATH: &str = "/api/v1/acceleration/apply";
 
-pub const PANEL_PATH: &str = "/gui/";
+pub const PANEL_PATH: &str = "/gui/lite";
+pub const PRO_PANEL_PATH: &str = "/gui/";
 pub const CLOUD_NODES_PATH: &str = "/gui/cloud/nodes";
 pub const DIAG_PATH: &str = "/gui/diagnostics";
 pub const ACCEL_PATH: &str = "/gui/acceleration";
@@ -410,7 +411,7 @@ impl AccelMenuSnapshot {
             (
                 "加速：运行中".to_string(),
                 "关闭加速".to_string(),
-                format!("DNS：钉扎 {domains} 个域名"),
+                format!("DNS：加速 {domains} 个域名"),
             )
         } else if wanted {
             let (t, d) = match state {
@@ -451,44 +452,52 @@ pub struct ProbePayload {
     pub overlay_ip: Option<String>,
 }
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 struct NodeStatusEnvelope {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     success: bool,
     data: Option<NodeStatusData>,
 }
 
 #[derive(Deserialize)]
 struct PeerRowWire {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     is_self: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     link: String,
 }
 
 #[derive(Deserialize)]
 struct NodeStatusData {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     state: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     one_line: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     process_up: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     overlay_ip: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     tun_iface: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     peers_total: usize,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     peers_routed: usize,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     uptime_sec: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     rx_bytes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     tx_bytes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     peers: Vec<PeerRowWire>,
 }
 
@@ -528,40 +537,40 @@ pub fn format_uptime(sec: u64) -> Option<String> {
 
 #[derive(Deserialize)]
 struct AccelStatusEnvelope {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     success: bool,
     data: Option<AccelStatusData>,
 }
 
 #[derive(Deserialize)]
 struct AccelStatusData {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     config: AccelConfig,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     runtime: AccelRuntime,
 }
 
 #[derive(Default, Deserialize)]
 struct AccelConfig {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     enabled: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     dns_sources: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     custom_dns: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     custom_domains: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
 struct AccelRuntime {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     state: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     active: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     domains: usize,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     exit_probe: ExitProbeBrief,
 }
 
@@ -1138,7 +1147,7 @@ mod tests {
         let active = AccelMenuSnapshot::from_status(true, "running", true, 42, &reachable);
         assert_eq!(active.title, "加速：运行中");
         assert_eq!(active.action, "关闭加速");
-        assert_eq!(active.dns, "DNS：钉扎 42 个域名");
+        assert_eq!(active.dns, "DNS：加速 42 个域名");
         assert_eq!(active.node, "加速节点：可达 28ms");
 
         let overridden = AccelMenuSnapshot::from_status(true, "dns_overridden", false, 0, &ExitProbeBrief::default());

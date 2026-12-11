@@ -55,10 +55,23 @@ pack-pkg:
 		sh macos/build-pkg.sh "$$d" "$$ver" || exit 1; \
 	done
 
+pack-cli:
+	@echo "▸ pack-cli（命令行版 Agent：mynet + mynetd + gnb + 安装脚本）"
+	@test -n "$(GNB_DIR)" || { echo "✗ 需要传 GNB_DIR=/path/to/gnb"; exit 1; }
+	@for d in "$(AGENT_DIST)"/mynet_agent_*; do \
+		[ -d "$$d" ] || continue; \
+		case "$$d" in *.tgz|*.zip|*.tar.gz) continue ;; esac; \
+		base=$$(basename "$$d"); \
+		rest=$${base#mynet_agent_}; \
+		plat=$${rest%%_*}; tmp=$${rest#*_}; arch=$${tmp%%_*}; ver=$${tmp#*_}; \
+		case "$$plat" in darwin|linux|windows) ;; *) continue ;; esac; \
+		sh cli/build-cli.sh "$$d" "$$plat" "$$arch" "$$ver" || exit 1; \
+	done
+
 pack-dmg: pack-pkg
 	@echo "▸ pack-dmg（macOS .dmg）"
 	@command -v hdiutil >/dev/null 2>&1 || { echo "✗ 需要 macOS 的 hdiutil"; exit 1; }
-	@for p in $(DIST)/mynet_agent_darwin_*.pkg; do \
+	@for p in $(DIST)/mynet_lite_darwin_*.pkg $(DIST)/mynet_desktop_darwin_*.pkg $(DIST)/mynet_agent_darwin_*.pkg; do \
 		[ -f "$$p" ] || continue; \
 		sh macos/build-dmg.sh "$$p" || exit 1; \
 	done
@@ -86,7 +99,10 @@ pack-all: pack-linux
 	@ls -la $(DIST) 2>/dev/null || true
 
 # ── Tauri v2 桌面客户端（阶段 1 旁路 MVP）──────────────────────
-.PHONY: app-check app-dev app-build
+.PHONY: app-check app-dev app-build pack-windows-all pack-darwin-all pack-linux-all release-linux release-windows release-darwin release-all upload
+
+AGENT_DIR ?= ../mynet_agent
+GNB_DIR   ?= ../mynet_gnb
 
 app-check:
 	@echo "▸ app-check（Tauri Rust 单元测试）"
@@ -99,4 +115,51 @@ app-dev:
 app-build:
 	@echo "▸ app-build（Tauri 打包构建）"
 	@cd app/src-tauri && cargo tauri build
+
+# ── 随仓多包入口（构建机 runner 与本机共用）──────────────────────
+# Windows / macOS 依次产出 Agent（命令行瘦版）+ Lite（托盘+WebUI）+ Desktop（Tauri 桌面）三包
+# Linux 依次产出 Agent（命令行瘦版）+ Lite（内置 WebUI，无托盘）两包
+pack-windows-all:
+	@set -eu; \
+	VER="$(VERSION)"; [ -n "$$VER" ] || VER=$$(git -C "$(AGENT_DIR)" describe --tags --always); \
+	STAGE="$(AGENT_DIR)/dist/mynet_agent_windows_amd64_$$VER"; \
+	DESKTOP_EXE="app/src-tauri/target/x86_64-pc-windows-msvc/release/mynet-desktop.exe"; \
+	GNB_DIR="$(GNB_DIR)" MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"; \
+	DESKTOP_EXE="$$DESKTOP_EXE" GNB_DIR="$(GNB_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"
+
+pack-darwin-all:
+	@set -eu; \
+	ARCH="$${ARCH:-arm64}"; \
+	VER="$(VERSION)"; [ -n "$$VER" ] || VER=$$(git -C "$(AGENT_DIR)" describe --tags --always); \
+	STAGE="$(AGENT_DIR)/dist/mynet_agent_darwin_$${ARCH}_$$VER"; \
+	DESKTOP_APP="app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"; \
+	GNB_DIR="$(GNB_DIR)" MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" darwin "$$ARCH" "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"; \
+	DESKTOP_APP="$$DESKTOP_APP" GNB_DIR="$(GNB_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"
+
+pack-linux-all:
+	@set -eu; \
+	ARCH="$${ARCH:-amd64}"; \
+	VER="$(VERSION)"; [ -n "$$VER" ] || VER=$$(git -C "$(AGENT_DIR)" describe --tags --always); \
+	STAGE="$(AGENT_DIR)/dist/mynet_agent_linux_$${ARCH}_$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_agent MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" linux "$$ARCH" "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_lite sh cli/build-cli.sh "$$STAGE" linux "$$ARCH" "$$VER"
+
+# ── 一键编译 + 出包 + checksums + dry-run/上传 ──────────────────
+release-linux:
+	@sh scripts/release.sh --target linux $${ARCH:+--arch "$$ARCH"} $${VERSION:+--version "$$VERSION"} $$([ "$${UPLOAD:-0}" = "1" ] && echo --upload)
+
+release-windows:
+	@sh scripts/release.sh --target windows $${ARCH:+--arch "$$ARCH"} $${VERSION:+--version "$$VERSION"} $$([ "$${UPLOAD:-0}" = "1" ] && echo --upload)
+
+release-darwin:
+	@sh scripts/release.sh --target darwin $${ARCH:+--arch "$$ARCH"} $${VERSION:+--version "$$VERSION"} $$([ "$${UPLOAD:-0}" = "1" ] && echo --upload)
+
+release-all:
+	@sh scripts/release.sh --target all $${VERSION:+--version "$$VERSION"} $$([ "$${UPLOAD:-0}" = "1" ] && echo --upload)
+
+upload:
+	@sh "$(AGENT_DIR)/scripts/release/upload-to-ctl.sh" --dist "$(DIST)" --product all $$([ "$${UPLOAD:-0}" = "1" ] && echo --upload)
+
 

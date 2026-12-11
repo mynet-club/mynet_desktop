@@ -12,11 +12,11 @@
 #   /opt/mynet/share/INSTALL.txt
 #
 # ⚠️ 本 pkg **不装 launchd plist**：服务装配全部委托 `mynet install`
-#    （由它写 com.mynet.mynetd.plist 并 bootstrap）。pkg 只落文件 —— 薄壳原则，
+#    （由它写 club.mynet.mynetd.plist 并 bootstrap）。pkg 只落文件 —— 薄壳原则，
 #    即合同 §1「系统登记只有一个 owner：mynet install」。
 #
 # 安装过程（pkg 的 scripts/）：
-#   preinstall  — 停旧服务（legacy club.mynet.mynetd + com.mynet.mynetd），避免文件占用/双实例
+#   preinstall  — 停旧服务（club.mynet.mynetd + legacy com.mynet.mynetd），避免文件占用/双实例
 #   postinstall — 建 /opt/mynet，调 `mynet install` 装配服务并引导打开 WebUI
 set -eu
 
@@ -59,7 +59,19 @@ base=$(basename "$AGENT_DIST")
 arch=$(printf '%s' "$base" | sed -n 's/^mynet_agent_darwin_\([^_]*\)_.*/\1/p')
 [ -n "$arch" ] || arch=universal
 
-PKG_ID=club.mynet.agent
+DESKTOP_APP=${DESKTOP_APP:-}
+GNB_DIR=${GNB_DIR:-}
+if [ -n "$DESKTOP_APP" ] && [ ! -d "$DESKTOP_APP" ]; then
+  echo "✗ DESKTOP_APP 不存在: $DESKTOP_APP" >&2
+  exit 1
+fi
+if [ -n "$GNB_DIR" ] && [ ! -f "$GNB_DIR/gnb" ]; then
+  echo "✗ GNB_DIR 缺少 gnb: $GNB_DIR" >&2
+  exit 1
+fi
+
+PKG_ID=club.mynet.lite
+[ -n "$DESKTOP_APP" ] && PKG_ID=club.mynet.desktop
 OUT_DIR="$ROOT/dist"
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT INT TERM
@@ -68,7 +80,8 @@ trap 'rm -rf "$STAGE"' EXIT INT TERM
 PAYLOAD="$STAGE/payload"
 mkdir -p \
   "$PAYLOAD/opt/mynet/bin" \
-  "$PAYLOAD/opt/mynet/share"
+  "$PAYLOAD/opt/mynet/share" \
+  "$PAYLOAD/Applications"
 
 install -m 0755 "$AGENT_DIST/mynet"         "$PAYLOAD/opt/mynet/bin/"
 install -m 0755 "$AGENT_DIST/mynetd"        "$PAYLOAD/opt/mynet/bin/"
@@ -77,18 +90,25 @@ install -m 0644 "$SOURCES_TXT"              "$PAYLOAD/opt/mynet/share/SOURCES.tx
 if [ -f "$AGENT_DIST/mynet_gateway" ]; then
   install -m 0755 "$AGENT_DIST/mynet_gateway" "$PAYLOAD/opt/mynet/bin/"
 fi
-if [ -f "$AGENT_DIST/mynet_tray" ]; then
-  install -m 0755 "$AGENT_DIST/mynet_tray" "$PAYLOAD/opt/mynet/bin/"
+if [ -n "$GNB_DIR" ]; then
+  for gb in gnb gnb_ctl gnb_crypto gnb_es; do
+    if [ -f "$GNB_DIR/$gb" ]; then
+      install -m 0755 "$GNB_DIR/$gb" "$PAYLOAD/opt/mynet/bin/$gb"
+    fi
+  done
 fi
 
-# ── 1b. MyNet.app（启动台/应用程序里的图标入口）──────────────
-# 托盘必须是 .app 才能进 Launchpad / 「应用程序」文件夹。
-# LSUIElement=true：纯菜单栏 Agent，不在 Dock 占位。
-APP="$PAYLOAD/Applications/MyNet.app/Contents"
-mkdir -p "$APP/MacOS" "$APP/Resources"
-if [ -f "$AGENT_DIST/mynet_tray" ]; then
-  install -m 0755 "$AGENT_DIST/mynet_tray" "$APP/MacOS/MyNet"
-fi
+if [ -n "$DESKTOP_APP" ]; then
+  cp -R "$DESKTOP_APP" "$PAYLOAD/Applications/MyNet Desktop.app"
+else
+  if [ -f "$AGENT_DIST/mynet_tray" ]; then
+    install -m 0755 "$AGENT_DIST/mynet_tray" "$PAYLOAD/opt/mynet/bin/"
+  fi
+  APP="$PAYLOAD/Applications/MyNet.app/Contents"
+  mkdir -p "$APP/MacOS" "$APP/Resources"
+  if [ -f "$AGENT_DIST/mynet_tray" ]; then
+    install -m 0755 "$AGENT_DIST/mynet_tray" "$APP/MacOS/MyNet"
+  fi
 # 图标：优先用预生成的 AppIcon.icns；否则从 png 现场转
 ICNS_SRC="$SCRIPT_DIR/../assets/AppIcon.icns"
 if [ -f "$ICNS_SRC" ]; then
@@ -127,6 +147,7 @@ cat > "$APP/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+fi
 
 cat > "$PAYLOAD/opt/mynet/share/INSTALL.txt" <<EOF
 MyNet Agent ${VERSION} (darwin/${arch})
@@ -140,11 +161,11 @@ MyNet Agent ${VERSION} (darwin/${arch})
   /opt/mynet/bin/mynet_gateway  边缘网关
 
 服务登记位置（由 mynet install 写入，非 pkg）：
-  /Library/LaunchDaemons/com.mynet.mynetd.plist
+  /Library/LaunchDaemons/club.mynet.mynetd.plist
 
 服务管理：
-  sudo launchctl kickstart -k system/com.mynet.mynetd
-  sudo launchctl bootout    system/com.mynet.mynetd
+  sudo launchctl kickstart -k system/club.mynet.mynetd
+  sudo launchctl bootout    system/club.mynet.mynetd
   tail -f /var/log/mynet/mynetd.log
 
 下一步（节点身份）：
@@ -157,21 +178,80 @@ SCRIPTS="$STAGE/scripts"
 mkdir -p "$SCRIPTS"
 cp "$SCRIPT_DIR/scripts/preinstall"  "$SCRIPTS/preinstall"
 cp "$SCRIPT_DIR/scripts/postinstall" "$SCRIPTS/postinstall"
+# 安装期托盘互斥清理（Desktop 与 Lite 不共存双托盘）
+if [ -n "$DESKTOP_APP" ]; then
+  cat >> "$SCRIPTS/postinstall" <<'MUTEX_EOF'
+
+# Desktop 版安装收尾：移除旧 Lite 托盘（MyNet.app / mynet_tray / LaunchAgent），防止双托盘
+pkill -TERM -x mynet_tray 2>/dev/null || true
+rm -f /opt/mynet/bin/mynet_tray
+rm -rf /Applications/MyNet.app
+rm -f /Library/LaunchAgents/club.mynet.tray.plist
+MUTEX_EOF
+else
+  cat >> "$SCRIPTS/postinstall" <<'MUTEX_EOF'
+
+# Lite 版安装收尾：移除旧 Desktop 应用，防止双托盘
+pkill -TERM -x mynet-desktop 2>/dev/null || true
+rm -rf "/Applications/MyNet Desktop.app"
+MUTEX_EOF
+fi
 chmod 0755 "$SCRIPTS/preinstall" "$SCRIPTS/postinstall"
 
-# ── 3. pkgbuild ──────────────────────────────────────────────
+# ── 3. pkgbuild（macOS 原生）或 xar + cpio + mkbom（Linux 构建机）──
 mkdir -p "$OUT_DIR"
-PKG="$OUT_DIR/mynet_agent_darwin_${arch}_${VERSION}.pkg"
+if [ -n "$DESKTOP_APP" ]; then
+  PKG="$OUT_DIR/mynet_desktop_darwin_${arch}_${VERSION}.pkg"
+else
+  PKG="$OUT_DIR/mynet_lite_darwin_${arch}_${VERSION}.pkg"
+fi
 
-# --ownership recommended：root:wheel，与系统目录一致
-pkgbuild \
-  --root "$PAYLOAD" \
-  --scripts "$SCRIPTS" \
-  --identifier "$PKG_ID" \
-  --version "${VERSION#v}" \
-  --install-location / \
-  --ownership recommended \
-  "$PKG"
+if command -v pkgbuild >/dev/null 2>&1; then
+  # --ownership recommended：root:wheel，与系统目录一致
+  pkgbuild \
+    --root "$PAYLOAD" \
+    --scripts "$SCRIPTS" \
+    --identifier "$PKG_ID" \
+    --version "${VERSION#v}" \
+    --install-location / \
+    --ownership recommended \
+    "$PKG"
+else
+  XAR_BIN=$(command -v xar 2>/dev/null || ([ -x /opt/osxcross/bin/xar ] && echo /opt/osxcross/bin/xar) || true)
+  MKBOM_BIN=$(command -v mkbom 2>/dev/null || ([ -x /usr/local/bin/mkbom ] && echo /usr/local/bin/mkbom) || true)
+  if [ -z "$XAR_BIN" ] || [ -z "$MKBOM_BIN" ] || ! command -v cpio >/dev/null 2>&1; then
+    echo "✗ 无 pkgbuild 且缺少 Linux 组包工具（需要 xar、mkbom、cpio）" >&2
+    exit 1
+  fi
+
+  FLAT="$STAGE/flat"
+  mkdir -p "$FLAT"
+
+  # 1) Payload & Scripts (odc cpio + gzip, owner root:wheel = 0:0)
+  (cd "$PAYLOAD" && find . | cpio -o --format odc --owner 0:0 2>/dev/null | gzip -c > "$FLAT/Payload")
+  (cd "$SCRIPTS" && find . | cpio -o --format odc --owner 0:0 2>/dev/null | gzip -c > "$FLAT/Scripts")
+
+  # 2) Bom (uid=0, gid=0)
+  "$MKBOM_BIN" -u 0 -g 0 "$PAYLOAD" "$FLAT/Bom"
+
+  # 3) PackageInfo
+  NUM_FILES=$(find "$PAYLOAD" | wc -l | tr -d ' ')
+  INSTALL_KB=$(du -sk "$PAYLOAD" | awk '{print $1}')
+  cat > "$FLAT/PackageInfo" <<PKGINFO
+<?xml version="1.0" encoding="utf-8"?>
+<pkg-info format-version="2" identifier="${PKG_ID}" version="${VERSION#v}" install-location="/" auth="root">
+  <payload numberOfFiles="${NUM_FILES}" installKBytes="${INSTALL_KB}"/>
+  <scripts>
+    <preinstall file="./preinstall"/>
+    <postinstall file="./postinstall"/>
+  </scripts>
+</pkg-info>
+PKGINFO
+
+  # 4) xar 封装为标准 macOS flat component .pkg
+  rm -f "$PKG"
+  (cd "$FLAT" && "$XAR_BIN" --compression none -cf "$PKG" Bom PackageInfo Payload Scripts)
+fi
 
 # 来源 sidecar：无 xar/hdiutil 环境下也能复核（check-installer-sources.sh 优先读它）
 cp "$SOURCES_TXT" "${PKG}.SOURCES.txt"

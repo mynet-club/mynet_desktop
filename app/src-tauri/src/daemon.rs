@@ -56,11 +56,11 @@ pub fn ensure_mynetd_running(api: &LocalApiClient) -> Result<bool, String> {
 
 #[cfg(target_os = "macos")]
 fn start_platform_service(api: &LocalApiClient) -> Result<(), String> {
-    const PLIST: &str = "/Library/LaunchDaemons/com.mynet.mynetd.plist";
+    const PLIST: &str = "/Library/LaunchDaemons/club.mynet.mynetd.plist";
 
     // 1. 先尝试无提权 kickstart（plist 已加载时可直接拉起）
     let _ = Command::new("launchctl")
-        .args(["kickstart", "system/com.mynet.mynetd"])
+        .args(["kickstart", "system/club.mynet.mynetd"])
         .status();
     if wait_until_up(api, 4) {
         return Ok(());
@@ -68,7 +68,7 @@ fn start_platform_service(api: &LocalApiClient) -> Result<(), String> {
 
     if !Path::new(PLIST).exists() {
         return Err(
-            "未检测到系统服务描述文件（/Library/LaunchDaemons/com.mynet.mynetd.plist），请先安装 MyNet Agent 安装包。"
+            "未检测到系统服务描述文件（/Library/LaunchDaemons/club.mynet.mynetd.plist），请先安装 MyNet Agent 安装包。"
                 .to_string(),
         );
     }
@@ -85,7 +85,7 @@ fn start_platform_service(api: &LocalApiClient) -> Result<(), String> {
 
     // 3. 普通用户从启动台打开时需 macOS 系统授权弹窗启动系统级 LaunchDaemon
     let script = format!(
-        r#"do shell script "launchctl bootstrap system {PLIST} 2>/dev/null || true; launchctl kickstart -k system/com.mynet.mynetd" with administrator privileges"#
+        r#"do shell script "launchctl bootstrap system {PLIST} 2>/dev/null || true; launchctl kickstart -k system/club.mynet.mynetd" with administrator privileges"#
     );
     let status = Command::new("osascript")
         .args(["-e", &script])

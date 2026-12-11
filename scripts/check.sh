@@ -28,8 +28,8 @@ lint_shell() {
   echo "▸ lint · shell"
   # 按 shebang 选检查器：bash 脚本里的 process substitution 等 bashism
   # 用 sh -n 检查会**假失败**（mynet_gnb 已实测撞到），误报多了门禁就会被绕过。
-  # 覆盖 scripts/ + nsis/ + macos/（安装器脚本也是交付物，不是二等公民）。
-  for f in "$ROOT"/scripts/*.sh "$ROOT"/nsis/*.sh "$ROOT"/macos/*.sh "$ROOT"/macos/scripts/*; do
+  # 覆盖 scripts/ + cli/ + nsis/ + macos/（安装器脚本也是交付物，不是二等公民）。
+  for f in "$ROOT"/scripts/*.sh "$ROOT"/cli/*.sh "$ROOT"/nsis/*.sh "$ROOT"/macos/*.sh "$ROOT"/macos/scripts/*; do
     [ -f "$f" ] || continue
     case "$(head -1 "$f")" in
       *bash*) _i=bash ;;

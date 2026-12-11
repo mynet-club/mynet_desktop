@@ -1,0 +1,226 @@
+#!/bin/sh
+# release.sh — 跨仓统一编译、出包、生成校验和并对接 ctl 上传的发布编排脚本
+#
+# 用法：
+#   sh scripts/release.sh --target <linux|windows|darwin|all> [--arch <amd64|arm64>] [--version vX.Y.Z] [--skip-gui] [--skip-desktop] [--upload]
+set -eu
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
+AGENT_DIR=$(cd "${AGENT_DIR:-$ROOT/../mynet_agent}" && pwd)
+GNB_DIR_SRC=$(cd "${GNB_DIR_SRC:-$ROOT/../mynet_gnb}" && pwd)
+GUI_DIR=$(cd "${GUI_DIR:-$ROOT/../mynet_gui}" && pwd)
+DIST_DIR="$ROOT/dist"
+
+TARGET=linux
+ARCH=""
+VERSION=""
+SKIP_GUI=0
+SKIP_DESKTOP=0
+DO_UPLOAD=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --target)       TARGET="$2"; shift 2 ;;
+    --arch)         ARCH="$2"; shift 2 ;;
+    --version)      VERSION="$2"; shift 2 ;;
+    --skip-gui)     SKIP_GUI=1; shift ;;
+    --skip-desktop) SKIP_DESKTOP=1; shift ;;
+    --upload)       DO_UPLOAD=1; shift ;;
+    -h|--help)      sed -n '2,6p' "$0"; exit 0 ;;
+    *) echo "✗ 未知参数: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [ -z "$VERSION" ]; then
+  GIT_DESC=$(git -C "$AGENT_DIR" describe --tags --always --dirty 2>/dev/null || echo "v0.0.0-dev")
+  case "$GIT_DESC" in
+    v*) VERSION="$GIT_DESC" ;;
+    *)  VERSION="v0.0.0-${GIT_DESC}" ;;
+  esac
+fi
+
+WORK_TMP=$(mktemp -d)
+echo "▸ MyNet 发布流水线：target=${TARGET} arch=${ARCH:-auto} version=${VERSION}"
+
+prepare_gui() {
+  if [ "$SKIP_GUI" -eq 0 ]; then
+    echo "▸ [1/4] 构建 mynet_gui"
+    (cd "$GUI_DIR" && npm run build)
+  else
+    echo "▸ [1/4] 跳过 mynet_gui 构建（复用已有产物）"
+  fi
+  GUI_SPA="$GUI_DIR/dist/spa"
+  [ -d "$GUI_SPA" ] || GUI_SPA="$GUI_DIR/dist"
+  [ -d "$GUI_SPA" ] || { echo "✗ 缺少 mynet_gui 构建产物" >&2; exit 1; }
+  (cd "$AGENT_DIR" && sh scripts/prepare-gui.sh "$GUI_SPA" mynetd/localapi/webui/gui)
+}
+
+build_gnb_for() {
+  _plat=$1
+  _arch=$2
+  _out="$WORK_TMP/gnb_${_plat}_${_arch}"
+  mkdir -p "$_out"
+
+  if [ -n "${GNB_DIR:-}" ] && [ -d "$GNB_DIR" ]; then
+    printf '%s' "$GNB_DIR"
+    return
+  fi
+
+  _src_copy="$WORK_TMP/gnb_src_${_plat}_${_arch}"
+  cp -R "$GNB_DIR_SRC" "$_src_copy"
+
+  case "$_plat" in
+    linux)
+      _cc="${LINUX_CC:-gcc}"
+      if [ "$_arch" = "arm64" ] && [ "$(uname -m)" != "aarch64" ]; then
+        _cc="${LINUX_ARM64_CC:-aarch64-linux-gnu-gcc}"
+      fi
+      (cd "$_src_copy" && make -f Makefile.linux CC="$_cc" -j4)
+      cp "$_src_copy/gnb" "$_src_copy/gnb_ctl" "$_src_copy/gnb_crypto" "$_src_copy/gnb_es" "$_out/"
+      ;;
+    windows)
+      (cd "$_src_copy" && make -f Makefile.mingw_x86_64 CC="${WIN_CC:-x86_64-w64-mingw32-gcc}" CFLAGS="-DSIGALRM=14" -j4)
+      cp "$_src_copy/gnb.exe" "$_src_copy/gnb_ctl.exe" "$_src_copy/gnb_crypto.exe" "$_src_copy/gnb_es.exe" "$_out/"
+      ;;
+    darwin)
+      _cc="${DARWIN_ARM64_CC:-oa64-clang}"
+      [ "$_arch" = "amd64" ] && _cc="${DARWIN_AMD64_CC:-o64-clang}"
+      (cd "$_src_copy" && make -f Makefile.Darwin CC="$_cc" -j4)
+      cp "$_src_copy/gnb" "$_src_copy/gnb_ctl" "$_src_copy/gnb_crypto" "$_src_copy/gnb_es" "$_out/"
+      ;;
+  esac
+  printf '%s' "$_out"
+}
+
+build_agent_for() {
+  _plat=$1
+  _arch=$2
+  _stage="$AGENT_DIR/dist/mynet_agent_${_plat}_${_arch}_${VERSION}"
+  _slim="$WORK_TMP/mynetd_slim_${_plat}_${_arch}"
+  _ext=""
+  [ "$_plat" = "windows" ] && _ext=".exe"
+
+  mkdir -p "$_stage"
+  echo "▸ [2/4] 编译 mynet_agent (${_plat}/${_arch})"
+
+  (
+    cd "$AGENT_DIR"
+    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "-s -w" -o "$_stage/mynet${_ext}" ./cmd/mynet
+    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "-s -w" -tags embed -o "$_stage/mynetd${_ext}" ./cmd/mynetd
+    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "-s -w" -o "${_slim}${_ext}" ./cmd/mynetd
+
+    if [ "$_plat" = "windows" ]; then
+      GOOS=windows GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "-s -w" -o "$_stage/mynet_tray.exe" ./cmd/mynet_tray
+    elif [ "$_plat" = "darwin" ]; then
+      _cc="${DARWIN_ARM64_CC:-oa64-clang}"
+      [ "$_arch" = "amd64" ] && _cc="${DARWIN_AMD64_CC:-o64-clang}"
+      if [ "$(uname -s)" = "Darwin" ]; then
+        GOOS=darwin GOARCH="$_arch" CGO_ENABLED=1 go build -ldflags "-s -w" -o "$_stage/mynet_tray" ./cmd/mynet_tray
+      elif command -v "$_cc" >/dev/null 2>&1; then
+        GOOS=darwin GOARCH="$_arch" CGO_ENABLED=1 CC="$_cc" go build -ldflags "-s -w" -o "$_stage/mynet_tray" ./cmd/mynet_tray
+      fi
+    fi
+
+    _gui_spa="$GUI_DIR/dist/spa"
+    [ -d "$_gui_spa" ] || _gui_spa="$GUI_DIR/dist"
+    sh scripts/build-sources.sh . "$GUI_DIR" "$_gui_spa" "$ROOT" "$_stage/SOURCES.txt"
+  )
+}
+
+release_linux() {
+  _a="${1:-amd64}"
+  build_agent_for linux "$_a"
+  _gnb=$(build_gnb_for linux "$_a")
+  _slim="$WORK_TMP/mynetd_slim_linux_${_a}"
+  echo "▸ [3/4] 打包 Linux（Agent CLI 瘦版 + Lite WebUI 版）"
+  (cd "$ROOT" && make pack-linux-all ARCH="$_a" VERSION="$VERSION" GNB_DIR="$_gnb" MYNETD_SLIM="$_slim")
+}
+
+release_windows() {
+  _a="${1:-amd64}"
+  build_agent_for windows "$_a"
+  _gnb=$(build_gnb_for windows "$_a")
+  _slim="$WORK_TMP/mynetd_slim_windows_${_a}.exe"
+  _stage="$AGENT_DIR/dist/mynet_agent_windows_${_a}_${VERSION}"
+
+  if [ "$SKIP_DESKTOP" -eq 0 ]; then
+    echo "▸ [3/4] 编译 Windows Tauri Desktop 并打包三件套"
+    (cd "$ROOT/app/src-tauri" && cargo xwin build --release --target x86_64-pc-windows-msvc)
+    (cd "$ROOT" && make pack-windows-all VERSION="$VERSION" GNB_DIR="$_gnb" MYNETD_SLIM="$_slim")
+  else
+    echo "▸ [3/4] 打包 Windows（Agent + Lite，已跳过 Desktop）"
+    (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" sh nsis/build-nsis.sh "$_stage" "$VERSION")
+  fi
+}
+
+release_darwin() {
+  _a="${1:-arm64}"
+  build_agent_for darwin "$_a"
+  _gnb=$(build_gnb_for darwin "$_a")
+  _slim="$WORK_TMP/mynetd_slim_darwin_${_a}"
+  _stage="$AGENT_DIR/dist/mynet_agent_darwin_${_a}_${VERSION}"
+
+  _can_pkg=0
+  if command -v pkgbuild >/dev/null 2>&1; then
+    _can_pkg=1
+  elif command -v cpio >/dev/null 2>&1 \
+    && (command -v xar >/dev/null 2>&1 || [ -x /opt/osxcross/bin/xar ]) \
+    && (command -v mkbom >/dev/null 2>&1 || [ -x /usr/local/bin/mkbom ]); then
+    _can_pkg=1
+  fi
+
+  echo "▸ [3/4] 打包 macOS (${_a})"
+  if [ "$_can_pkg" -eq 1 ] && [ "$SKIP_DESKTOP" -eq 0 ]; then
+    (cd "$ROOT" && make pack-darwin-all ARCH="$_a" VERSION="$VERSION" GNB_DIR="$_gnb" MYNETD_SLIM="$_slim")
+  elif [ "$_can_pkg" -eq 1 ]; then
+    (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" sh macos/build-pkg.sh "$_stage" "$VERSION")
+  else
+    (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
+    echo "  ⚠ 当前宿主缺少 pkgbuild 且无完整 xar/mkbom/cpio，已完成 darwin Agent CLI 归档" >&2
+  fi
+}
+
+generate_checksums() {
+  echo "▸ [4/4] 生成 dist/checksums.txt"
+  mkdir -p "$DIST_DIR"
+  (
+    cd "$DIST_DIR"
+    if command -v sha256sum >/dev/null 2>&1; then
+      _sha=sha256sum
+    else
+      _sha="shasum -a 256"
+    fi
+    : > checksums.txt
+    for f in mynet_agent_* mynet_lite_* mynet_desktop_*; do
+      [ -f "$f" ] || continue
+      case "$f" in *.SOURCES.txt) continue ;; esac
+      $_sha "$f" >> checksums.txt
+    done
+  )
+  [ -s "$DIST_DIR/checksums.txt" ] && cat "$DIST_DIR/checksums.txt"
+}
+
+prepare_gui
+
+case "$TARGET" in
+  linux)   release_linux "${ARCH:-amd64}" ;;
+  windows) release_windows "${ARCH:-amd64}" ;;
+  darwin)  release_darwin "${ARCH:-arm64}" ;;
+  all)
+    release_linux "${ARCH:-amd64}"
+    release_windows "amd64"
+    release_darwin "arm64"
+    ;;
+  *) echo "✗ 不支持的 --target: $TARGET（可选 linux|windows|darwin|all）" >&2; exit 2 ;;
+esac
+
+generate_checksums
+
+if [ "$DO_UPLOAD" -eq 1 ]; then
+  sh "$AGENT_DIR/scripts/release/upload-to-ctl.sh" --dist "$DIST_DIR" --product all --upload
+else
+  sh "$AGENT_DIR/scripts/release/upload-to-ctl.sh" --dist "$DIST_DIR" --product all
+fi
