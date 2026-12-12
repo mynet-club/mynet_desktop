@@ -75,18 +75,21 @@ if [ $rc -ne 0 ]; then
   exit $rc
 fi
 
-# 装完即引导：等 mynetd 的 WebUI 就绪（bootstrap 到监听有几秒间隙），
-# 再以控制台用户打开浏览器 —— root 直接 open 会开到错的会话/根本不开。
-# 打不开不算安装失败（托盘已在菜单栏/应用程序里）。
-n=0
-while [ $n -lt 12 ]; do
-  curl -sf -o /dev/null http://127.0.0.1:8096/ui/ && break
-  n=$((n+1))
-  sleep 2
-done
-CU=$(stat -f%Su /dev/console)
-if [ -n "$CU" ] && [ "$CU" != root ]; then
-  su "$CU" -c 'open http://127.0.0.1:8096/ui/' 2>/dev/null || true
+# 装完引导：Agent/Lite 没有 App 入口，等 mynetd 的 WebUI 就绪后以控制台用户
+# 打开浏览器。**Desktop 版跳过** —— 它有 App 和菜单栏托盘，再自动弹一个网页会让
+# 用户误以为是登录动作打开的（2026-12-12 实测：pkg 安装时留下的面板标签一直存在，
+# 登录后刷新到 /gui/local/home）。Desktop 需要面板时从 App 内打开即可。
+if [ "${MYNET_DESKTOP_PKG:-0}" != "1" ]; then
+  n=0
+  while [ $n -lt 12 ]; do
+    curl -sf -o /dev/null http://127.0.0.1:8096/ui/ && break
+    n=$((n+1))
+    sleep 2
+  done
+  CU=$(stat -f%Su /dev/console)
+  if [ -n "$CU" ] && [ "$CU" != root ]; then
+    su "$CU" -c 'open http://127.0.0.1:8096/ui/' 2>/dev/null || true
+  fi
 fi
 
 if [ -x "$PREFIX/bin/mynet_tray" ]; then
