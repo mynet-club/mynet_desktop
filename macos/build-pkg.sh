@@ -100,6 +100,13 @@ fi
 
 if [ -n "$DESKTOP_APP" ]; then
   cp -R "$DESKTOP_APP" "$PAYLOAD/Applications/MyNet Desktop.app"
+  # Tauri 2.13 只给可执行文件 linker 签名，不生成 bundle 的 _CodeSignature；
+  # 直接进 pkg 会得到 "code has no resources but signature indicates they must be present"。
+  # 本地分发统一补一次 ad-hoc 签名（有 Developer ID 时可在 CI 覆盖成正式签名）。
+  if command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - "$PAYLOAD/Applications/MyNet Desktop.app" >/dev/null 2>&1 \
+      || echo "⚠ ad-hoc 签名失败：安装后仍需手动 codesign（不影响文件落地）" >&2
+  fi
 else
   if [ -f "$AGENT_DIST/mynet_tray" ]; then
     install -m 0755 "$AGENT_DIST/mynet_tray" "$PAYLOAD/opt/mynet/bin/"
@@ -185,9 +192,13 @@ if [ -n "$DESKTOP_APP" ]; then
     > "$SCRIPTS/postinstall.desktop"
   mv "$SCRIPTS/postinstall.desktop" "$SCRIPTS/postinstall"
 fi
-# 安装期托盘互斥清理（Desktop 与 Lite 不共存双托盘）
+# 安装期托盘互斥清理（Desktop 与 Lite 不共存双托盘）。
+#
+# ⚠️ 必须插在 postinstall 的 `exit 0` **之前**：直接 `>>` 会追加到 exit 之后，
+# 脚本永远不会执行到 —— 2026-12-12 全新安装实测就是这段成了死代码。
 if [ -n "$DESKTOP_APP" ]; then
-  cat >> "$SCRIPTS/postinstall" <<'MUTEX_EOF'
+  MUTEX="$SCRIPTS/postinstall.mutex"
+  cat > "$MUTEX" <<'MUTEX_EOF'
 
 # Desktop 版安装收尾：再清一次旧 Lite 托盘（启动期可能被 launchd 拉起过），防止双托盘。
 # 进程名有两个：/opt/mynet/bin/mynet_tray 与 MyNet.app 里的 MacOS/MyNet；
@@ -205,6 +216,15 @@ rm -f /opt/mynet/bin/mynet_tray
 rm -rf /Applications/MyNet.app
 rm -f /Library/LaunchAgents/club.mynet.tray.plist
 MUTEX_EOF
+  if [ "$(tail -n 1 "$SCRIPTS/postinstall")" != "exit 0" ]; then
+    echo "✗ postinstall 末行不是 exit 0：互斥块会成死代码，拒绝出包" >&2
+    exit 1
+  fi
+  sed '$d' "$SCRIPTS/postinstall" > "$SCRIPTS/postinstall.new"
+  cat "$MUTEX" >> "$SCRIPTS/postinstall.new"
+  printf '\nexit 0\n' >> "$SCRIPTS/postinstall.new"
+  mv "$SCRIPTS/postinstall.new" "$SCRIPTS/postinstall"
+  rm -f "$MUTEX"
 else
   cat >> "$SCRIPTS/postinstall" <<'MUTEX_EOF'
 
