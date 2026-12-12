@@ -488,9 +488,13 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             _ => {}
         });
 
-    let tray_icon_img = tauri::image::Image::from_bytes(include_bytes!("../../../assets/icon.png"))
-        .ok()
-        .or_else(|| app.default_window_icon().cloned());
+    // 菜单栏图标单独用 R 角（squircle）版：App/Dock 图标是整块满底方形，
+    // 直接塞进 18pt 的状态项会是个锐角方块；tray-icon.png 只把外形换成圆角，
+    // 蓝底与 MN 不变，也没有旧图那圈白边。
+    let tray_icon_img =
+        tauri::image::Image::from_bytes(include_bytes!("../../../assets/tray-icon.png"))
+            .ok()
+            .or_else(|| app.default_window_icon().cloned());
 
     if let Some(icon) = tray_icon_img {
         builder = builder.icon(icon).icon_as_template(false);
