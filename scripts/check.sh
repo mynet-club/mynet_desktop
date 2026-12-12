@@ -105,6 +105,21 @@ lint_macos() {
   else
     ok "build-pkg.sh 不落 plist"
   fi
+
+  # Desktop 与 Lite 的托盘互斥：Desktop 包必须在 `mynet install` **之前**撤掉旧
+  # Lite 托盘，否则 install 会把还留着的 mynet_tray 登记成 LaunchAgent，装完双托盘。
+  if grep -q 'MYNET_DESKTOP_PKG' "$_post" 2>/dev/null \
+     && grep -q 'MYNET_DESKTOP_PKG=1' "$_pkg" 2>/dev/null; then
+    ok "Desktop 包在 install 前撤旧 Lite 托盘（防双托盘）"
+  else
+    bad "Desktop 包未在 mynet install 前撤旧 Lite 托盘（会双托盘）"
+  fi
+  if grep -q 'MacOS/MyNet' "$_post" 2>/dev/null \
+     && grep -q 'MacOS/MyNet' "$_pkg" 2>/dev/null; then
+    ok "托盘互斥覆盖 MyNet.app 进程名"
+  else
+    bad "托盘互斥漏掉 MyNet.app（只杀 mynet_tray 会留双图标）"
+  fi
 }
 
 # Windows 安装器契约：薄壳 —— **服务登记只归 `mynet install`**（合同 §1）。

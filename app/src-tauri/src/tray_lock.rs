@@ -105,7 +105,14 @@ fn try_lock_file(file: &File) -> bool {
 
 #[cfg(unix)]
 fn stop_lite_tray() {
-    // Gracefully terminate current user's `mynet_tray` so Desktop takes over the single tray icon.
+    // Gracefully terminate the current user's Lite tray so Desktop takes over the
+    // single tray icon.
+    //
+    // Lite 有两条进程名，必须都杀：`mynet_tray`（/opt/mynet/bin 直跑）与
+    // `MyNet`（macOS 安装器的 MyNet.app 里把 mynet_tray 复制成 MacOS/MyNet，
+    // pkg 安装后的界面入口就是这一份）。只按 mynet_tray 匹配时，MyNet.app
+    // 起的托盘会一直握着 tray.lock —— Desktop 拿不到锁却照样建自己的图标，
+    // 于是菜单栏出现两个。
     let uid = unsafe {
         extern "C" {
             fn getuid() -> u32;
@@ -114,6 +121,16 @@ fn stop_lite_tray() {
     };
     let _ = Command::new("pkill")
         .args(["-TERM", "-u", &uid.to_string(), "-x", "mynet_tray"])
+        .status();
+    // MyNet.app 里的那份用可执行路径匹配（-f），避免误杀其它恰好叫 MyNet 的进程。
+    let _ = Command::new("pkill")
+        .args([
+            "-TERM",
+            "-u",
+            &uid.to_string(),
+            "-f",
+            "/Applications/MyNet.app/Contents/MacOS/MyNet",
+        ])
         .status();
 }
 
@@ -132,7 +149,8 @@ fn stop_lite_tray() {
 }
 
 /// Acquires the shared `tray.lock` for `MyNet Desktop`.
-/// If `MyNet Lite` (`mynet_tray`) currently holds it, stops `mynet_tray` and retries.
+/// If `MyNet Lite` (`mynet_tray` / `MyNet.app`) currently holds it, stops that
+/// process and retries.
 pub fn acquire_or_takeover() -> Option<TrayLock> {
     let path = lock_file_path()?;
     if let Some(parent) = path.parent() {
@@ -157,7 +175,7 @@ pub fn acquire_or_takeover() -> Option<TrayLock> {
         return Some(lock);
     }
 
-    // Lock is held (likely by `mynet_tray`). Ask Lite tray to exit and take over.
+    // Lock is held (likely by Lite tray). Ask Lite to exit and take over.
     stop_lite_tray();
     for _ in 0..10 {
         thread::sleep(Duration::from_millis(150));
@@ -165,5 +183,9 @@ pub fn acquire_or_takeover() -> Option<TrayLock> {
             return Some(lock);
         }
     }
+    eprintln!(
+        "[mynet-desktop] tray.lock 仍被其它托盘实例占用（{}）：本实例仍会创建自己的托盘图标，若菜单栏出现双图标，请退出 Lite 后重启 Desktop",
+        path.display()
+    );
     None
 }

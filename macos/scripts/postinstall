@@ -43,6 +43,28 @@ done
 launchctl bootout "system/${LEGACY_LABEL}" 2>/dev/null || true
 rm -f "$LEGACY_PLIST"
 
+# Desktop 包专用：在 `mynet install` 之前先撤掉旧 Lite 托盘。
+#
+# 为什么必须抢在 install 前面：install 看到 $PREFIX/bin/mynet_tray 还在，就会顺手写
+# /Library/LaunchAgents/club.mynet.tray.plist 并在 gui 域 bootstrap —— Desktop 刚装完
+# 菜单栏就多出一个 Lite 托盘（双托盘）。删掉二进制后 install 不会再登记它。
+# Lite 的进程名有两个：直跑的 mynet_tray 与 MyNet.app 里的 MacOS/MyNet，
+# 只 pkill 前者会漏掉界面入口那一份（旧版升级实测）。
+if [ "${MYNET_DESKTOP_PKG:-0}" = "1" ]; then
+  _cu=$(stat -f%Su /dev/console 2>/dev/null || true)
+  if [ -n "${_cu:-}" ] && [ "${_cu}" != "root" ]; then
+    _uid=$(id -u "$_cu" 2>/dev/null || true)
+    if [ -n "${_uid:-}" ]; then
+      launchctl bootout "gui/${_uid}/club.mynet.tray" 2>/dev/null || true
+    fi
+  fi
+  pkill -TERM -x mynet_tray 2>/dev/null || true
+  pkill -TERM -f "/Applications/MyNet.app/Contents/MacOS/MyNet" 2>/dev/null || true
+  rm -f "$PREFIX/bin/mynet_tray"
+  rm -f /Library/LaunchAgents/club.mynet.tray.plist
+  rm -rf /Applications/MyNet.app
+fi
+
 export MYNET_HOME
 "$PREFIX/bin/mynet" install --gateways "$GW" --prefix "$PREFIX" --home "$MYNET_HOME"
 rc=$?

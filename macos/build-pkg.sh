@@ -178,12 +178,29 @@ SCRIPTS="$STAGE/scripts"
 mkdir -p "$SCRIPTS"
 cp "$SCRIPT_DIR/scripts/preinstall"  "$SCRIPTS/preinstall"
 cp "$SCRIPT_DIR/scripts/postinstall" "$SCRIPTS/postinstall"
+# Desktop 包要在 `mynet install` 之前先撤 Lite 托盘，靠这个标记让 postinstall 走
+# Desktop 分支（基础 postinstall 共用，Lite 包不带该变量）。
+if [ -n "$DESKTOP_APP" ]; then
+  { printf '#!/bin/sh\nMYNET_DESKTOP_PKG=1\n'; tail -n +2 "$SCRIPTS/postinstall"; } \
+    > "$SCRIPTS/postinstall.desktop"
+  mv "$SCRIPTS/postinstall.desktop" "$SCRIPTS/postinstall"
+fi
 # 安装期托盘互斥清理（Desktop 与 Lite 不共存双托盘）
 if [ -n "$DESKTOP_APP" ]; then
   cat >> "$SCRIPTS/postinstall" <<'MUTEX_EOF'
 
-# Desktop 版安装收尾：移除旧 Lite 托盘（MyNet.app / mynet_tray / LaunchAgent），防止双托盘
+# Desktop 版安装收尾：再清一次旧 Lite 托盘（启动期可能被 launchd 拉起过），防止双托盘。
+# 进程名有两个：/opt/mynet/bin/mynet_tray 与 MyNet.app 里的 MacOS/MyNet；
+# 只 pkill 前者会漏掉从启动台打开的旧 Lite。
+_cu=$(stat -f%Su /dev/console 2>/dev/null || true)
+if [ -n "${_cu:-}" ] && [ "${_cu}" != "root" ]; then
+  _uid=$(id -u "$_cu" 2>/dev/null || true)
+  if [ -n "${_uid:-}" ]; then
+    launchctl bootout "gui/${_uid}/club.mynet.tray" 2>/dev/null || true
+  fi
+fi
 pkill -TERM -x mynet_tray 2>/dev/null || true
+pkill -TERM -f "/Applications/MyNet.app/Contents/MacOS/MyNet" 2>/dev/null || true
 rm -f /opt/mynet/bin/mynet_tray
 rm -rf /Applications/MyNet.app
 rm -f /Library/LaunchAgents/club.mynet.tray.plist
