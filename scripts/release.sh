@@ -146,7 +146,13 @@ release_windows() {
 
   if [ "$SKIP_DESKTOP" -eq 0 ]; then
     echo "▸ [3/4] 编译 Windows Tauri Desktop 并打包三件套"
-    (cd "$ROOT/app/src-tauri" && cargo xwin build --release --target x86_64-pc-windows-msvc)
+    if [ -n "${TAURI_CONFIG:-}" ]; then
+      (cd "$ROOT/app/src-tauri" && TAURI_CONFIG="$TAURI_CONFIG" cargo xwin build --release --target x86_64-pc-windows-msvc)
+    elif [ -f "$ROOT/app/src-tauri/tauri.updater.json" ]; then
+      (cd "$ROOT/app/src-tauri" && TAURI_CONFIG="$ROOT/app/src-tauri/tauri.updater.json" cargo xwin build --release --target x86_64-pc-windows-msvc)
+    else
+      (cd "$ROOT/app/src-tauri" && cargo xwin build --release --target x86_64-pc-windows-msvc)
+    fi
     (cd "$ROOT" && make pack-windows-all VERSION="$VERSION" GNB_DIR="$_gnb" MYNETD_SLIM="$_slim")
   else
     echo "▸ [3/4] 打包 Windows（Agent + Lite，已跳过 Desktop）"
@@ -161,6 +167,10 @@ release_darwin() {
   _gnb=$(build_gnb_for darwin "$_a")
   _slim="$WORK_TMP/mynetd_slim_darwin_${_a}"
   _stage="$AGENT_DIR/dist/mynet_agent_darwin_${_a}_${VERSION}"
+
+  sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_stage"
+  sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_gnb"
+  sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_slim"
 
   _can_pkg=0
   if command -v pkgbuild >/dev/null 2>&1; then
@@ -181,6 +191,10 @@ release_darwin() {
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     echo "  ⚠ 当前宿主缺少 pkgbuild 且无完整 xar/mkbom/cpio，已完成 darwin Agent CLI 归档" >&2
   fi
+
+  for _p in "$DIST_DIR"/mynet_*_darwin_"${_a}"_"${VERSION}".pkg; do
+    [ -f "$_p" ] && sh "$SCRIPT_DIR/sign-release.sh" darwin-pkg "$_p"
+  done
 }
 
 generate_checksums() {
@@ -218,6 +232,7 @@ case "$TARGET" in
 esac
 
 generate_checksums
+sh "$SCRIPT_DIR/sign-release.sh" ed25519 "$DIST_DIR" "$AGENT_DIR"
 
 if [ "$DO_UPLOAD" -eq 1 ]; then
   sh "$AGENT_DIR/scripts/release/upload-to-ctl.sh" --dist "$DIST_DIR" --product all --upload

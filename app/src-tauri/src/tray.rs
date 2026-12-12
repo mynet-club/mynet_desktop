@@ -4,6 +4,7 @@ use crate::local_api::{
     AccelMenuSnapshot, LocalApiClient, ProbeOutcome, TunnelOp, ACCEL_PATH, CLOUD_NODES_PATH,
     DIAG_PATH, PANEL_PATH, PRO_PANEL_PATH,
 };
+use crate::updater;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -33,6 +34,7 @@ const ID_PRO_PANEL: &str = "tray_pro_panel";
 const ID_CLOUD_NODES: &str = "tray_cloud_nodes";
 const ID_DIAG: &str = "tray_diag";
 const ID_AUTOSTART: &str = "tray_autostart";
+const ID_CHECK_UPDATE: &str = "tray_check_update";
 const ID_RELOAD: &str = "tray_reload";
 const ID_QUIT: &str = "tray_quit";
 
@@ -62,6 +64,7 @@ struct TrayMenuHandles<R: Runtime> {
     accel_dns: MenuItem<R>,
     accel_toggle: MenuItem<R>,
     autostart: MenuItem<R>,
+    check_update: MenuItem<R>,
 }
 
 pub fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
@@ -263,6 +266,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         true,
         None::<&str>,
     )?;
+    let check_update = MenuItem::with_id(app, ID_CHECK_UPDATE, "检查更新", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, ID_RELOAD, "重新加载页面", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, ID_QUIT, "退出客户端", true, None::<&str>)?;
 
@@ -289,6 +293,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             &accel_submenu,
             &sep3,
             &autostart,
+            &check_update,
             &reload,
             &sep4,
             &quit,
@@ -307,6 +312,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         accel_dns,
         accel_toggle,
         autostart,
+        check_update,
     });
     let state = Arc::new(Mutex::new(TrayState {
         busy: false,
@@ -478,6 +484,13 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                 }
                 sync_autostart_menu(app_handle, &click_handles.autostart);
             }
+            ID_CHECK_UPDATE => {
+                updater::on_tray_update_click(
+                    app_handle.clone(),
+                    Arc::clone(&click_api),
+                    click_handles.check_update.clone(),
+                );
+            }
             ID_RELOAD => {
                 reload_main_window(app_handle);
             }
@@ -505,6 +518,9 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     let tray = builder.build(app)?;
     app.manage(tray);
     eprintln!("[mynet-desktop] system tray initialized");
+
+    // 启动后台静默更新巡检（45s 后首检，每 6h 巡检一次）
+    updater::spawn_background_updater(app.handle().clone(), handles.check_update.clone());
 
     // 每 3 秒后台轮询本机 8096 节点状态与加速状态，并在连续断连时自动回退诊断页。
     let poll_app = app.handle().clone();

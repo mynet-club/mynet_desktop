@@ -4,12 +4,14 @@ pub mod local_api;
 pub mod navigation;
 pub mod tray;
 pub mod tray_lock;
+pub mod updater;
 
-use local_api::{LocalApiClient, ProbePayload, PANEL_PATH};
+use local_api::{LocalApiClient, ProbePayload, UpgradeConfigPatch, UpgradeStatusData, PANEL_PATH};
 use std::sync::Arc;
 use tauri::{AppHandle, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_opener::OpenerExt;
+use updater::{DesktopUpdateSnapshot, UpdaterState};
 
 pub struct AppState {
     pub api: Arc<LocalApiClient>,
@@ -48,11 +50,56 @@ fn open_in_browser(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn get_upgrade_status(state: State<'_, AppState>) -> Result<UpgradeStatusData, String> {
+    let api = Arc::clone(&state.api);
+    tauri::async_runtime::spawn_blocking(move || api.get_upgrade_status())
+        .await
+        .map_err(|e| format!("upgrade status task error: {e}"))?
+}
+
+#[tauri::command]
+async fn trigger_service_upgrade_check(
+    state: State<'_, AppState>,
+) -> Result<UpgradeStatusData, String> {
+    let api = Arc::clone(&state.api);
+    tauri::async_runtime::spawn_blocking(move || api.trigger_upgrade_check())
+        .await
+        .map_err(|e| format!("upgrade check task error: {e}"))?
+}
+
+#[tauri::command]
+async fn set_upgrade_config(
+    state: State<'_, AppState>,
+    patch: UpgradeConfigPatch,
+) -> Result<UpgradeStatusData, String> {
+    let api = Arc::clone(&state.api);
+    tauri::async_runtime::spawn_blocking(move || api.set_upgrade_config(&patch))
+        .await
+        .map_err(|e| format!("upgrade config task error: {e}"))?
+}
+
+#[tauri::command]
+fn get_desktop_update_status(state: State<'_, Arc<UpdaterState>>) -> DesktopUpdateSnapshot {
+    state.snapshot()
+}
+
+#[tauri::command]
+async fn check_desktop_update(app: AppHandle) -> Result<DesktopUpdateSnapshot, String> {
+    updater::check_and_prepare(&app, None).await
+}
+
+#[tauri::command]
+fn install_desktop_update(app: AppHandle) -> Result<(), String> {
+    updater::install_prepared_and_restart(&app)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let api = Arc::new(LocalApiClient::from_env());
     let setup_api = Arc::clone(&api);
     let tray_lock = tray_lock::acquire_or_takeover();
+    let updater_state = Arc::new(UpdaterState::new(env!("CARGO_PKG_VERSION")));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -63,14 +110,23 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(AppState {
             api,
             _tray_lock: tray_lock,
         })
+        .manage(updater_state)
         .invoke_handler(tauri::generate_handler![
             probe_local_api,
             start_local_service,
-            open_in_browser
+            open_in_browser,
+            get_upgrade_status,
+            trigger_service_upgrade_check,
+            set_upgrade_config,
+            get_desktop_update_status,
+            check_desktop_update,
+            install_desktop_update
         ])
         .setup(move |app| {
             let nav_handle = app.handle().clone();

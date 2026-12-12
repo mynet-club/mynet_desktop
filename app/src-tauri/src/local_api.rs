@@ -16,6 +16,9 @@ pub const ACCEL_STATUS_PATH: &str = "/api/v1/acceleration/status";
 pub const ACCEL_INSTALL_PATH: &str = "/api/v1/acceleration/install";
 pub const ACCEL_CONFIG_PATH: &str = "/api/v1/acceleration";
 pub const ACCEL_APPLY_PATH: &str = "/api/v1/acceleration/apply";
+pub const UPGRADE_STATUS_PATH: &str = "/api/v1/upgrade/status";
+pub const UPGRADE_CHECK_PATH: &str = "/api/v1/upgrade/check";
+pub const UPGRADE_CONFIG_PATH: &str = "/api/v1/upgrade/config";
 
 pub const PANEL_PATH: &str = "/gui/lite";
 pub const PRO_PANEL_PATH: &str = "/gui/";
@@ -596,6 +599,63 @@ struct ApiMessageEnvelope {
     message: String,
 }
 
+/// mynetd /api/v1/upgrade/status 返回结构。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpgradeStatusData {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub check_interval_hours: i32,
+    #[serde(default)]
+    pub maintenance_window: String,
+    #[serde(default)]
+    pub pinned_version: String,
+    #[serde(default)]
+    pub require_signature: bool,
+    #[serde(default)]
+    pub current_version: String,
+    #[serde(default)]
+    pub available_version: String,
+    #[serde(default)]
+    pub last_check_at: i64,
+    #[serde(default)]
+    pub last_result: String,
+    #[serde(default)]
+    pub last_error: String,
+    #[serde(default)]
+    pub pending_rollback: bool,
+}
+
+/// mynetd /api/v1/upgrade/config 写请求。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpgradeConfigPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_interval_hours: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maintenance_window: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_version: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UpgradeStatusEnvelope {
+    #[serde(default)]
+    success: bool,
+    data: Option<UpgradeStatusData>,
+    #[serde(default)]
+    error: String,
+}
+
 pub struct LocalApiClient {
     base: String,
     probe_client: Client,
@@ -829,6 +889,46 @@ impl LocalApiClient {
         self.post_json_checked(COMMAND_PATH, &payload)
     }
 
+    /// GET /api/v1/upgrade/status：查询本机 mynetd 静默升级策略与状态。
+    pub fn get_upgrade_status(&self) -> Result<UpgradeStatusData, String> {
+        let url = self.route_url(UPGRADE_STATUS_PATH);
+        let resp = self
+            .probe_client
+            .get(&url)
+            .header(ORIGIN, self.origin())
+            .send()
+            .map_err(|_| "无法连接到本机服务".to_string())?;
+        parse_upgrade_envelope(resp)
+    }
+
+    /// POST /api/v1/upgrade/check：触发本机 mynetd/mynet/gnb/utcd 版本检查。
+    pub fn trigger_upgrade_check(&self) -> Result<UpgradeStatusData, String> {
+        let url = self.route_url(UPGRADE_CHECK_PATH);
+        let resp = self
+            .cmd_client
+            .post(&url)
+            .header(ORIGIN, self.origin())
+            .header(CONTENT_TYPE, "application/json")
+            .json(&serde_json::json!({}))
+            .send()
+            .map_err(|_| "无法连接到本机服务".to_string())?;
+        parse_upgrade_envelope(resp)
+    }
+
+    /// POST /api/v1/upgrade/config：更新 $MYNET_HOME/conf/upgrade.json。
+    pub fn set_upgrade_config(&self, patch: &UpgradeConfigPatch) -> Result<UpgradeStatusData, String> {
+        let url = self.route_url(UPGRADE_CONFIG_PATH);
+        let resp = self
+            .cmd_client
+            .post(&url)
+            .header(ORIGIN, self.origin())
+            .header(CONTENT_TYPE, "application/json")
+            .json(patch)
+            .send()
+            .map_err(|_| "无法连接到本机服务".to_string())?;
+        parse_upgrade_envelope(resp)
+    }
+
     fn post_json_checked<T: Serialize>(&self, path: &str, payload: &T) -> Result<(), String> {
         let url = self.route_url(path);
         let resp = self
@@ -884,6 +984,28 @@ fn check_api_response(resp: reqwest::blocking::Response) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+fn parse_upgrade_envelope(resp: reqwest::blocking::Response) -> Result<UpgradeStatusData, String> {
+    let status = resp.status();
+    let mut buf = Vec::new();
+    let read_limit = (MAX_CMD_BODY_BYTES + 1) as u64;
+    resp.take(read_limit)
+        .read_to_end(&mut buf)
+        .map_err(|_| "读取升级状态响应失败".to_string())?;
+    if buf.len() > MAX_CMD_BODY_BYTES {
+        return Err("升级状态响应超过上限".to_string());
+    }
+    let env: UpgradeStatusEnvelope =
+        serde_json::from_slice(&buf).map_err(|_| "升级状态 JSON 解析失败".to_string())?;
+    if !status.is_success() || !env.success {
+        let msg = safe_text(&env.error, 96);
+        if msg.is_empty() {
+            return Err(format!("升级接口返回 HTTP {}", status.as_u16()));
+        }
+        return Err(msg);
+    }
+    env.data.ok_or_else(|| "升级状态响应缺少 data".to_string())
 }
 
 #[cfg(test)]
@@ -1199,5 +1321,54 @@ mod tests {
             put_json["custom_domains"],
             serde_json::json!(["*.example.com"])
         );
+    }
+
+    #[test]
+    fn upgrade_endpoints_parse_and_send_origin() {
+        let (addr, captured) = spawn_test_server_seq(vec![
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"enabled":true,"channel":"stable","mode":"silent","check_interval_hours":6,"require_signature":true,"current_version":"v0.5.0","last_result":"up_to_date"}}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"enabled":true,"channel":"stable","mode":"silent","check_interval_hours":6,"require_signature":true,"current_version":"v0.5.0","available_version":"v0.5.1","last_result":"update_available"}}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"enabled":true,"channel":"beta","mode":"notify","check_interval_hours":12,"require_signature":true,"current_version":"v0.5.0","last_result":"up_to_date"}}"#,
+            ),
+        ]);
+        let client = LocalApiClient::new(&addr);
+
+        let st = client.get_upgrade_status().expect("status ok");
+        assert!(st.enabled);
+        assert_eq!(st.channel, "stable");
+        assert_eq!(st.current_version, "v0.5.0");
+
+        let chk = client.trigger_upgrade_check().expect("check ok");
+        assert_eq!(chk.available_version, "v0.5.1");
+        assert_eq!(chk.last_result, "update_available");
+
+        let cfg = client
+            .set_upgrade_config(&UpgradeConfigPatch {
+                channel: Some("beta".to_string()),
+                mode: Some("notify".to_string()),
+                check_interval_hours: Some(12),
+                ..Default::default()
+            })
+            .expect("config ok");
+        assert_eq!(cfg.channel, "beta");
+        assert_eq!(cfg.mode, "notify");
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 3);
+        assert_eq!(reqs[0].request_line, "GET /api/v1/upgrade/status HTTP/1.1");
+        assert_eq!(reqs[1].request_line, "POST /api/v1/upgrade/check HTTP/1.1");
+        assert_eq!(reqs[2].request_line, "POST /api/v1/upgrade/config HTTP/1.1");
+        let expected_origin = format!("http://{addr}");
+        for req in reqs.iter() {
+            assert_eq!(req.origin.as_deref(), Some(expected_origin.as_str()));
+        }
     }
 }
