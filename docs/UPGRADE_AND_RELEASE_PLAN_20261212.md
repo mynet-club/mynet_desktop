@@ -54,7 +54,7 @@ Agent 由常驻的 `mynetd` 与按需运行的无状态命令 `mynet` 组成。�
 | 平台 | 当前路径 | 放量前必验 |
 |---|---|---|
 | Linux | systemd-run 独立任务，systemctl 停启 mynetd | 父服务退出后任务仍存活，服务指向被替换的安装目录 |
-| macOS | launchctl submit，系统 LaunchDaemon bootout / bootstrap | launchd 域、签名、公证、内嵌 WebUI 和托盘重连 |
+| macOS | 显式 bootstrap system 一次性任务，系统 LaunchDaemon bootout / bootstrap | launchd 域、签名、公证、内嵌 WebUI 和托盘重连 |
 | Windows | 独立 CLI 副本，SCM 等待停止后切换 | 文件占用、服务恢复策略、临时文件回收 |
 | OpenWrt | 缺少 systemd 时拒绝通用 Agent 切换 | procd 与 opkg / apk 专项、剩余空间、远程失联恢复 |
 
@@ -168,3 +168,11 @@ Agent 由常驻的 `mynetd` 与按需运行的无状态命令 `mynet` 组成。�
 2. **Windows 代码签名策略**：首发正式版是先接受 SmartScreen 提示（仅靠 MyNet Ed25519 保证静默升级安全），还是同步申请 **Azure Trusted Signing** / OV 证书做 Authenticode 签名？
 3. **分发源归属**：确认升级索引与产物分发继续走现有 **`ctl.mynet.club`**（`mynet_ctl` 的 `/d/apps.json` + `/api/v2/releases`），还是计划迁移到 `mynet_api`（`api.mynet.club` / `dl.mynet.club`）？
 4. **首个正式版本号**：确认本次发行的起始正式版本号（例如 `v0.5.0` 或 `v1.0.0`）。
+
+## 六、2026-12-13 本机系统域 CLI 升级验证
+
+在 macOS arm64 的正式安装目录进行了一次本地开发版升级。原安装为 Embed 构建 eefaea2，旧版命令没有 upgrade-apply。先备份两个程序和 LaunchDaemon 配置，再由同目录的一次性新版 CLI 执行 `update --channel dev --component agent`。仅引导程序使用临时验签公钥，目标程序保留正式发布公钥。
+
+首次排队时发现 sudo 运行的 launchctl submit 继承了登录用户域，无法运行系统任务。撤销任务并核对原文件未变，改为显式 bootstrap system 一次性 plist 后重新执行。目标版本 v0.5.0-dev.20261213.1（Agent 1bf7a40）已提交，服务由系统域拉起，两个二进制与目标包一致，未决快照和临时任务均已清理。升级执行和健康检查未请求 MCP。
+
+提交后单独检查了 WebUI、MCP 四个升级工具、get_upgrade_status 和 GNB 四个文件的校验值。未执行真实 CTL 稳定版签发、系统域故障注入或 VPN 端到端连通性验收。
