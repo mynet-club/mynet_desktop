@@ -15,7 +15,7 @@ Agent 由常驻的 `mynetd` 与按需运行的无状态命令 `mynet` 组成。�
 
 | 升级单元 | 调度与执行 | 提交依据 |
 |---|---|---|
-| Agent | MCP / Local API / 定时巡检 → mynetd → mynet update，或直接运行 CLI | 成对探针、Local API 和 MCP 均返回目标版本 |
+| Agent | MCP / Local API / 定时巡检 → mynetd → mynet update，或直接运行 CLI | 配套二进制与 Local API 返回目标版本。MCP 单独验收 |
 | GNB | mynet update --component gnb | 四件套齐全且版本探针通过。进程重载和隧道恢复待验收 |
 | UTC Client | mynet update --component utc | 只替换 utcd。目前验证可执行性，租约与中继恢复另行验证 |
 | Desktop | Tauri Updater | 壳使用专用签名和更新包，底层服务走 Agent 渠道 |
@@ -43,9 +43,9 @@ Agent 由常驻的 `mynetd` 与按需运行的无状态命令 `mynet` 组成。�
 ### 2.2 状态、并发和恢复
 
 1. CLI 获取状态目录中的跨进程锁。存在未处理的 `upgrade_pending.json` 时拒绝新写入。检查渠道、灰度、暂停和版本锁定后下载归档，校验 SHA-256 与 Ed25519 产物签名。Agent 和静默更新强制验签。
-2. 在安装目录下准备新文件，执行 `mynet version` 与 `mynetd --version`。校验通过后，复制旧 CLI 为临时执行器，备份旧文件，并持久化待确认事务。临时执行器只为该次升级运行。
+2. 在安装目录下准备新文件，执行 `mynet version` 与 `mynetd --version`。校验通过后，复制本次调用的 CLI 为临时执行器（兼容旧版 CLI 不支持 upgrade-apply 的首次迁移），备份旧文件，并持久化待确认事务。临时执行器只为该次升级运行。
 3. CLI 返回排队结果。MCP 的 `agent_queued` 只说明请求已提交。执行器获取锁、停止服务、逐文件原子替换并再次检查版本。两文件之间依靠快照恢复一致性。
-4. 启动服务后开始 90 秒观察窗口。每秒请求本机 8096 的 `/api/v1/upgrade/status`，核对 `/mcp` 的四个升级工具并调用 `get_upgrade_status`，连续通过至少 15 秒才提交。切换期间 MCP 暂时断开，调用方应重连查询结果。新守护进程的旧版启动定时器不能代替临时执行器提交。
+4. 启动服务后开始 90 秒观察窗口。每秒请求本机 8096 的 `/api/v1/upgrade/status`，连续返回目标版本至少 15 秒才提交。CLI 不调用 MCP。提交后可独立核对 MCP 工具和状态，MCP 不可用不会触发回滚。切换期间 MCP 暂时断开，调用方应重连查询结果。新守护进程的旧版启动定时器不能代替临时执行器提交。
 5. 版本不符、启动失败或超时触发整对恢复、拉黑和旧服务启动。成功提交记为 `committed`，恢复文件且旧服务启动请求成功记为 `rolled_back`，仍需复核旧服务。其他异常记为 `apply_failed`。缺失必需备份时保留未决记录，避免部分恢复。
 6. 若执行器本身被终止或机器断电，先运行离线状态检查。确认没有活动执行器后用原 CLI 或可信的同版本 CLI 执行待提交回滚。已提交版本没有长期快照，需另行使用已验证的安装包。无人值守断电恢复仍需平台级引导和专项演练。
 
