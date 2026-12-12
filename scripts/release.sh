@@ -101,24 +101,25 @@ build_agent_for() {
   _ext=""
   [ "$_plat" = "windows" ] && _ext=".exe"
 
+  _agent_flags="-s -w -X github.com/mynet-club/mynet_agent/mynet.Version=$VERSION -X github.com/mynet-club/mynet_agent/shared/utils.AppVersion=$VERSION"
   mkdir -p "$_stage"
   echo "▸ [2/4] 编译 mynet_agent (${_plat}/${_arch})"
 
   (
     cd "$AGENT_DIR"
-    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "-s -w" -o "$_stage/mynet${_ext}" ./cmd/mynet
-    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "-s -w" -tags embed -o "$_stage/mynetd${_ext}" ./cmd/mynetd
-    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "-s -w" -o "${_slim}${_ext}" ./cmd/mynetd
+    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet${_ext}" ./cmd/mynet
+    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -tags embed -o "$_stage/mynetd${_ext}" ./cmd/mynetd
+    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "${_slim}${_ext}" ./cmd/mynetd
 
     if [ "$_plat" = "windows" ]; then
-      GOOS=windows GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "-s -w" -o "$_stage/mynet_tray.exe" ./cmd/mynet_tray
+      GOOS=windows GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet_tray.exe" ./cmd/mynet_tray
     elif [ "$_plat" = "darwin" ]; then
       _cc="${DARWIN_ARM64_CC:-oa64-clang}"
       [ "$_arch" = "amd64" ] && _cc="${DARWIN_AMD64_CC:-o64-clang}"
       if [ "$(uname -s)" = "Darwin" ]; then
-        GOOS=darwin GOARCH="$_arch" CGO_ENABLED=1 go build -ldflags "-s -w" -o "$_stage/mynet_tray" ./cmd/mynet_tray
+        GOOS=darwin GOARCH="$_arch" CGO_ENABLED=1 go build -ldflags "$_agent_flags" -o "$_stage/mynet_tray" ./cmd/mynet_tray
       elif command -v "$_cc" >/dev/null 2>&1; then
-        GOOS=darwin GOARCH="$_arch" CGO_ENABLED=1 CC="$_cc" go build -ldflags "-s -w" -o "$_stage/mynet_tray" ./cmd/mynet_tray
+        GOOS=darwin GOARCH="$_arch" CGO_ENABLED=1 CC="$_cc" go build -ldflags "$_agent_flags" -o "$_stage/mynet_tray" ./cmd/mynet_tray
       fi
     fi
 
@@ -157,6 +158,7 @@ release_windows() {
   else
     echo "▸ [3/4] 打包 Windows（Agent + Lite，已跳过 Desktop）"
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet_lite sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" sh nsis/build-nsis.sh "$_stage" "$VERSION")
   fi
 }
@@ -185,9 +187,11 @@ release_darwin() {
   if [ "$_can_pkg" -eq 1 ] && [ "$SKIP_DESKTOP" -eq 0 ]; then
     (cd "$ROOT" && make pack-darwin-all ARCH="$_a" VERSION="$VERSION" GNB_DIR="$_gnb" MYNETD_SLIM="$_slim")
   elif [ "$_can_pkg" -eq 1 ]; then
+    (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet_lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" sh macos/build-pkg.sh "$_stage" "$VERSION")
   else
+    (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet_lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     echo "  ⚠ 当前宿主缺少 pkgbuild 且无完整 xar/mkbom/cpio，已完成 darwin Agent CLI 归档" >&2
   fi

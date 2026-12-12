@@ -141,6 +141,7 @@ pack-windows-all:
 	STAGE="$(AGENT_DIR)/dist/mynet_agent_windows_amd64_$$VER"; \
 	DESKTOP_EXE="app/src-tauri/target/x86_64-pc-windows-msvc/release/mynet-desktop.exe"; \
 	GNB_DIR="$(GNB_DIR)" MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_lite sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
 	GNB_DIR="$(GNB_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"; \
 	DESKTOP_EXE="$$DESKTOP_EXE" GNB_DIR="$(GNB_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"
 
@@ -151,6 +152,7 @@ pack-darwin-all:
 	STAGE="$(AGENT_DIR)/dist/mynet_agent_darwin_$${ARCH}_$$VER"; \
 	DESKTOP_APP="app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"; \
 	GNB_DIR="$(GNB_DIR)" MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" darwin "$$ARCH" "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_lite sh cli/build-cli.sh "$$STAGE" darwin "$$ARCH" "$$VER"; \
 	GNB_DIR="$(GNB_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"; \
 	DESKTOP_APP="$$DESKTOP_APP" GNB_DIR="$(GNB_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"
 

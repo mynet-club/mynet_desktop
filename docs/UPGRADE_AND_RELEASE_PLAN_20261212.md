@@ -1,4 +1,4 @@
-# MyNet 全组件静默安全升级与正式发行规划（2026-12-12）
+# MyNet 全组件静默安全升级与正式发行规划（2026-12-13 修订）
 
 > **定位**：统一规划 `mynetd / mynet / gnb / utcd / mynet_tray (Lite) / mynet-desktop (Desktop)` 全链路**自动检测、静默安全升级、失败自动回滚**机制，以及**版本号体系、产物签名公证、多平台发布流水线**。
 >
@@ -9,87 +9,56 @@
 
 ---
 
-## 一、现状盘点与核心缺口
+## 一、升级单元和恢复责任
 
-基于对 `mynet_agent`、`mynet_desktop`、`mynet_openwrt`、`mynet_ctl` 及 `192.168.100.20` 工具链的现状核查：
+Agent 由常驻的 `mynetd` 与按需运行的无状态命令 `mynet` 组成。两个程序使用同一发行版本，必须同时准备、验证和恢复。调度与执行保留进程边界。即使守护进程无法启动，操作员仍可直接调用 CLI 查看升级状态和处理待恢复事务。
 
-| 维度 | 已有基础 | 核心缺口（本次重点补齐） |
+| 升级单元 | 调度与执行 | 提交依据 |
 |---|---|---|
-| **升级客户端** | `mynet_agent/mynet/upgrade/` 已有手动 `mynet update` 与 `mynet driver upgrade`，支持 `ctl.mynet.club/d/apps.json` 两步拉取、SHA-256 校验、`.bak` 备份、原子 rename、`mynet version` 探针 | 1. **无签名校验**（仅靠同源 HTTPS 的 SHA-256，源站或链路被篡改即失守）<br>2. **`mynetd` 无后台自动巡检与静默升级循环**<br>3. **`utcd` 被列在 `ignoredProducts`**，`mynet_tray` 与 `mynet-desktop` 未纳入升级链路<br>4. **无服务停启编排与 Windows 占用替换处理**<br>5. **无重启后健康看门狗（Watchdog）与启动失败自动回滚** |
-| **桌面端更新** | Tauri v2（`mynet_desktop/app/`）尚未引入 `tauri-plugin-updater` | 缺桌面端自更新闭环，以及与底层 `mynetd/gnb/utcd` 的版本协同 |
-| **版本号治理** | `release.sh` 默认回退 `v0.0.0-<sha>`，`tauri.conf.json` 硬编码 `0.1.0`，`upload-to-ctl.sh` 默认拦截 `v0.0.0-*` | 缺统一的 SemVer 发布列车、渠道分层（`dev` / `beta` / `stable`）、跨仓版本 BOM 锁定 |
-| **签名与公证** | `192.168.100.20` 已装 `osxcross`、`xar`/`mkbom`、`/usr/local/bin/rcodesign`、`/opt/secrets/apple-signing`、`makensis`、`cargo-xwin` | 1. 缺 **MyNet 内部 Ed25519 签名体系**（供所有端静默升级离线验签）<br>2. macOS `.pkg` 当前仅做 ad-hoc 签名，未接入 `rcodesign` 正式签名与 Apple Notarization<br>3. Windows NSIS/EXE 尚未接入 Authenticode 签名<br>4. OpenWrt 缺 `usign`/APK 源签名 |
+| Agent | MCP / Local API / 定时巡检 → mynetd → mynet update，或直接运行 CLI | 成对探针、Local API 和 MCP 均返回目标版本 |
+| GNB | mynet update --component gnb | 四件套齐全且版本探针通过。进程重载和隧道恢复待验收 |
+| UTC Client | mynet update --component utc | 只替换 utcd。目前验证可执行性，租约与中继恢复另行验证 |
+| Desktop | Tauri Updater | 壳使用专用签名和更新包，底层服务走 Agent 渠道 |
+| Lite Tray | 独立用户态更新计划 | 尚未开放 CLI 或 MCP 升级入口 |
+| Gateway、UTC Core / Edge / Backbone | 服务端运维 | 不随客户端 Agent 归档替换 |
 
----
+初装包可以携带多个组件。更新 Agent 时只提取同一目录的 `mynet` 和 `mynetd`。Slim 选择 `mynet_agent` 归档，带内嵌 WebUI 的 Lite 和 Desktop 选择 `mynet_lite` 归档。根据已安装 mynetd 的 Go 构建标签识别类型，并在切换前复核。禁止因缺包退回另一种构建。
 
-## 二、任务 1：全组件自动检测与安全静默升级架构
+## 二、Agent 升级与恢复协议
 
-### 2.1 升级对象与责任边界（单一编排者原则）
+### 2.1 操作入口
 
-为避免多组件各自升级产生竞态、版本错配或把 VPN 自己升断，全端统一由 **`mynetd` 作为升级调度器（Orchestrator）**，**`mynet upgrade-apply` 作为提权/原子落盘执行器（Executor）**：
+| 操作 | 语义 |
+|---|---|
+| `mynet update --status` | 离线读取 CLI 版本、上次结果和待处理快照。MCP 不可达时仍能使用 |
+| `mynet update --check --component all` | 只读列出候选，退出码 10 表示可更新 |
+| `mynet update --dry-run --component agent` | 查看候选计划，不下载或替换 |
+| `mynet update --component agent` | 提交配套更新。兼容原来的 `--component mynet` |
+| `mynet update --component all` | 优先处理 Agent。有 Agent 更新时本轮排队后返回，其余组件留到下次。没有 Agent 更新时依次检查 UTC 和 GNB |
+| `mynet update --rollback` | 仅恢复未提交快照并拉黑目标版本。操作前确认执行器已退出，恢复文件后按平台检查和重启服务 |
+| MCP | `get_upgrade_status`、`check_upgrade`、`set_upgrade_config`、`run_upgrade`。执行需要显式 `confirm=true`，组件填 `agent` |
 
-| 组件 | 二进制清单 | 升级归属 | 说明 |
-|---|---|---|---|
-| **Agent 核心** | `mynet`、`mynetd`、`mynet_gateway` | `mynetd` 调度 → `mynet` 执行 | 配套同目录替换（`mynetd` 含内置 WebUI 的为 Lite/Desktop 版，瘦版为 Agent/OpenWrt） |
-| **GNB 驱动** | `gnb`、`gnb_ctl`、`gnb_es`、`gnb_crypto` | `mynetd` 调度 → `mynet` 执行 | 强制四件套齐全才安装（`suiteComplete`），OpenWrt 下通过 `/etc/init.d/mynet restart` 由 `procd` 重启 |
-| **UTC 客户端** | `utcd` | `mynetd` 调度 → `mynet` 执行 | 从 `ignoredProducts` 移出，新增 `ComponentUTC`；替换前利用既有 Fail-Open 机制切回直连，避免断网 |
-| **Lite 托盘** | `mynet_tray` / `MyNet.app` | `mynetd` 调度 → `mynet` 执行 | 用户态进程，退出旧托盘 → 替换 → 由 LaunchAgent/登录项拉起 |
-| **Desktop 壳** | `MyNet Desktop.app` / `mynet-desktop.exe` | **方案 A（推荐）**：Tauri `tauri-plugin-updater` 读同一签名清单静默下载，退出/重启时生效；**底层服务仍由 `mynetd` 独立静默升级** | 原因：macOS `/Applications/MyNet Desktop.app` 含完整 Bundle 签名结构，用 Tauri 原生 updater 验签替换最稳，不破坏 macOS 公证签名；底层 `mynetd/gnb/utcd` 拥有 root/SYSTEM 权限，静默升级无需弹窗要密码 |
+首次迁移要先通过可信安装包部署支持此协议的 Agent。老版本没有升级工具时不能依赖 MCP 完成自身引导。自动巡检由 `conf/upgrade.json` 控制，保留 stable、beta、dev 渠道和 silent、notify、manual 模式。当前代码默认 stable、silent、6 小时，建议未完成平台验收前试点配置为 beta，生产节点显式配置 notify。
 
-> **关键解耦**：Desktop 壳（纯 Rust + 静态 `ui/index.html`）只是 `127.0.0.1:8096/gui/` 的宿主容器，**真正的界面随 `mynetd` 内嵌 `/gui/` 一起更新**。因此 90% 的日常功能更新只需 `mynetd` 静默自升级即可完成，Desktop 壳只需在 Tauri/托盘原生能力变更时低频更新。
+### 2.2 状态、并发和恢复
 
-### 2.2 安全纵深防线（TUF-Lite 模型，确保「绝不升坏、绝不中招」）
+1. CLI 获取状态目录中的跨进程锁。存在未处理的 `upgrade_pending.json` 时拒绝新写入。检查渠道、灰度、暂停和版本锁定后下载归档，校验 SHA-256 与 Ed25519 产物签名。Agent 和静默更新强制验签。
+2. 在安装目录下准备新文件，执行 `mynet version` 与 `mynetd --version`。校验通过后，复制旧 CLI 为临时执行器，备份旧文件，并持久化待确认事务。临时执行器只为该次升级运行。
+3. CLI 返回排队结果。MCP 的 `agent_queued` 只说明请求已提交。执行器获取锁、停止服务、逐文件原子替换并再次检查版本。两文件之间依靠快照恢复一致性。
+4. 启动服务后开始 90 秒观察窗口。每秒请求本机 8096 的 `/api/v1/upgrade/status`，核对 `/mcp` 的四个升级工具并调用 `get_upgrade_status`，连续通过至少 15 秒才提交。切换期间 MCP 暂时断开，调用方应重连查询结果。新守护进程的旧版启动定时器不能代替临时执行器提交。
+5. 版本不符、启动失败或超时触发整对恢复、拉黑和旧服务启动。成功提交记为 `committed`，恢复文件且旧服务启动请求成功记为 `rolled_back`，仍需复核旧服务。其他异常记为 `apply_failed`。缺失必需备份时保留未决记录，避免部分恢复。
+6. 若执行器本身被终止或机器断电，先运行离线状态检查。确认没有活动执行器后用原 CLI 或可信的同版本 CLI 执行待提交回滚。已提交版本没有长期快照，需另行使用已验证的安装包。无人值守断电恢复仍需平台级引导和专项演练。
 
-1. **离线 Ed25519 双重验签（防供应链投毒）**
-   - 构建机 `192.168.100.20` 在发布阶段用离线私钥对每个发布的 `manifest.json` 签名，输出 `manifest.json.sig`（或内嵌 `signatures[]`）。
-   - 客户端（`mynet` / `mynetd` / `MyNet Desktop`）编译时**硬编码至少 2 把 Ed25519 公钥**（主钥 + 轮换备用钥），支持无缝密钥轮换。
-   - 验签顺序：**先验 manifest 签名 + 有效期（`expires_at`，防冻结攻击）+ 单调版本号/防降级检查（`min_version`）→ 再下载产物 → 验 SHA-256 + 文件大小 → 解包前验路径防穿越**。
-2. **VPN 防自断保护（Pre-Stage First）**
-   - **全部下载并验签完成后**，才进入停服替换阶段；下载阶段任何网络抖动直接中止，不影响当前运行的隧道。
-   - **磁盘空间预检**：落盘前校验临时目录与安装目录可用空间 ≥ 产物解压体积 × 2.5（对 OpenWrt 路由器尤为关键，防止写满 overlay 变砖）。
-   - **依赖顺序替换**：`utcd`（先触发 Fail-Open）→ `gnb` 四件套 → `mynet` → `mynetd`（最后重启自己）。
-3. **跨平台安全替换机制**
-   - **Linux / macOS / OpenWrt**：同分区写入 `.name.new` → `fsync` → 保留旧文件为 `.name.bak` → 原子 `rename` → 通知服务管理器重启（`systemd` / `launchd` / `procd`）。
-   - **Windows 占用文件处理**：Windows 禁止覆盖运行中的 `.exe`，但**允许对运行中的 `.exe` 执行 `Rename`**。流程：`mynetd.exe` → 重命名为 `mynetd.exe.old` → 将新的 `.new` 重命名为 `mynetd.exe` → 由 Windows Service / helper 重启服务 → 新进程启动成功后清理 `*.old`。
-4. **重启后健康看门狗（Pending-Commit + 自动回滚，最核心安全保障）**
-   - 替换前写入状态文件 `$MYNET_HOME/state/upgrade_pending.json`：
-     ```json
-     {
-       "component": "mynet_agent",
-       "from_version": "v0.5.0",
-       "to_version": "v0.5.1",
-       "backup_dir": "/opt/mynet/state/rollback/mynet_agent-v0.5.0",
-       "started_at": 1797060000,
-       "deadline_sec": 90,
-       "boot_attempts": 0
-     }
-     ```
-   - **两阶段验证**：
-     - **阶段 A（冷探针，替换瞬间）**：执行 `mynet version` / `gnb --version` / `utcd --version`，确认二进制可执行、架构匹配、无动态库缺失（特别是 OpenWrt musl/OpenSSL）。失败则当场回滚，根本不重启服务。
-     - **阶段 B（热看门狗，重启后 90s 内）**：新 `mynetd` 启动后必须同时满足：① 进程稳定存活 ≥ 15s；② 本地 API `127.0.0.1:8096/api/v1/health` 正常；③ 若节点已配置云端网关，能维持控制面连接或正常启动数据面。全部通过后删除 `upgrade_pending.json` 并标记 `committed`。
-   - **自动回滚触发**：若新版本在 90s 内崩溃重启超过 3 次，或超时未提交 `committed`，守护封装层（`mynet upgrade-guard` / 启动前检查）自动从 `backup_dir` 恢复旧版二进制、重启旧版，并将 `to_version` 写入 `$MYNET_HOME/state/upgrade_blocklist.json`，**彻底杜绝升级死循环**。
-5. **灰度放量与紧急熔断（服务端控制）**
-   - `manifest.json` 增加字段：`channel`（`dev`/`beta`/`stable`）、`rollout_percent`（0–100）、`min_compatible_version`、`paused`（true 时全网立刻停止静默升级）。
-   - 客户端用 `hash(node_id + target_version) % 100 < rollout_percent` 做确定性灰度分桶，支持按 `10% → 50% → 100%` 放量；发现异常直接将 `paused: true` 即可秒级止血。
-   - 客户端轮询策略：启动后随机延迟 3–10 分钟首次检查，之后每 **6 小时 + 随机抖动（±30m）** 检查一次；支持云端 WS 下发 `upgrade.check` 指令即时触发。
+### 2.3 平台与验收
 
-### 2.3 静默升级策略配置（`$MYNET_HOME/conf/upgrade.json`）
+| 平台 | 当前路径 | 放量前必验 |
+|---|---|---|
+| Linux | systemd-run 独立任务，systemctl 停启 mynetd | 父服务退出后任务仍存活，服务指向被替换的安装目录 |
+| macOS | launchctl submit，系统 LaunchDaemon bootout / bootstrap | launchd 域、签名、公证、内嵌 WebUI 和托盘重连 |
+| Windows | 独立 CLI 副本，SCM 等待停止后切换 | 文件占用、服务恢复策略、临时文件回收 |
+| OpenWrt | 缺少 systemd 时拒绝通用 Agent 切换 | procd 与 opkg / apk 专项、剩余空间、远程失联恢复 |
 
-```json
-{
-  "enabled": true,
-  "channel": "stable",
-  "mode": "silent",
-  "check_interval_hours": 6,
-  "maintenance_window": "02:00-05:00",
-  "allow_immediate_when_idle": true,
-  "pinned_version": ""
-}
-```
-- 普通客户端默认 `mode: "silent"` + `allow_immediate_when_idle: true`（无大流量传输时静默升级）。
-- 路由器 / 网关节点（OpenWrt / Linux Server）可配置 `maintenance_window`（凌晨低峰期自动升级），或在 WebUI/LuCI 中一键切换「自动静默 / 仅提醒 / 锁定版本」。
-
----
+此次实现只以管理面可用作为 Agent 提交依据。GNB、UTC 的安装记录不代表现有进程已切换。发布 BOM 需要固定经过验证的版本组合和最低兼容版本，跨版本协议变化须在联调后决定联合发布顺序。当前 all 不提供跨产品原子事务。
 
 ## 三、任务 2：版本规范、签名体系与正式发行流水线
 
@@ -164,31 +133,25 @@
 
 ## 四、分阶段实施路线图（建议 4 个里程碑）
 
-### Milestone 1：签名基建与版本规范落地（1–2 天）
-- [ ] **密钥与签名工具**：在本机编写 `mynet_agent/cmd/mynet-sign`（Ed25519 密钥生成、签名、验签），在 `192.168.100.20:/opt/secrets/mynet-release-signing/` 生成生产密钥对，公钥合入 `mynet_agent` 与 `mynet_desktop`。
-- [ ] **验证 `192.168.100.20` 现有 Apple 签名凭据**：检查 `/opt/secrets/apple-signing` 中是否齐备 `Developer ID Application`、`Developer ID Installer` 与 Notary API `.p8`，跑通一次 `rcodesign sign` + `notary-submit --staple` 端到端实测。
-- [ ] **版本注入改造**：改造 `mynet_desktop/scripts/release.sh` 与 `mynet_agent/Makefile`，保证 `-ldflags`、`tauri.conf.json`、`Info.plist`、NSIS 版本全部由 `--version vX.Y.Z` 统一驱动。
-- [ ] **发布服务端适配（`mynet_ctl`）**：`releases` 表与 `ManifestService` 增加 `signature`（Ed25519 签名）、`channel`（`dev`/`beta`/`stable`）、`rollout_percent`、`min_version`、`paused` 字段，并将 `utc` 纳入正式产品白名单。
+### Milestone 1 · 构建与签名
 
-### Milestone 2：核心静默安全升级引擎（3–4 天）
-- [ ] **扩展 `mynet_agent/mynet/upgrade/`**：
-  - 接入离线 Ed25519 验签（签名不通过一律拒装）；
-  - 纳入 `ComponentUTC`（`utcd`）与 `ComponentTray`（`mynet_tray`）；
-  - 实现 Windows `.exe` 改名替换逻辑（`.old` 延迟清理）；
-  - 实现磁盘空间预检与全量 Pre-Stage 下载。
-- [ ] **实现 Pending-Commit 看门狗与自动回滚**：
-  - 新增 `mynet upgrade-apply` 与启动自检逻辑（90s 健康确认窗口、3 次崩溃自动回滚、失败版本拉黑防循环）；
-  - 集成各平台服务管理器安全重启（`systemd` / `launchd` / Windows Service / OpenWrt `procd`）。
-- [ ] **`mynetd` 后台静默巡检循环**：
-  - 6h + 随机抖动轮询 manifest，结合灰度分桶与空闲/维护窗口自动触发 `mynet upgrade-apply`；
-  - 暴露 Local API 状态（`/api/v1/upgrade/status`、`check`、`apply`、`config`），供 WebUI / Desktop / LuCI 展示升级状态与切换渠道。
+- [x] Go 发布脚本统一注入 CLI 与守护进程版本，生成 Slim 和 Embed 归档。
+- [x] 接入产物签名及验签，使用现有 `mynet release-sign`。
+- [ ] 实际发布验证 CTL 返回的产品名、文件名、签名、渠道和灰度与签发输入一致。补齐签名 BOM 和清单有效期。
+- [ ] 贯通 Tauri 更新包及其专用签名，区分首次安装包。验证操作系统签名、公证。
 
-### Milestone 3：Desktop 端升级闭环与全平台验证（2–3 天）
-- [ ] **Tauri v2 Updater 接入**：在 `mynet_desktop/app/src-tauri/` 接入 `tauri-plugin-updater`，对接统一签名清单（`latest.json` 由发布脚本自动生成并签名），实现 Desktop 壳静默下载、下次启动或托盘确认重启生效。
-- [ ] **全平台演练（含故意注入坏包测试回滚）**：
-  - **测试 1（正常静默升级）**：`v0.5.0-rc.1` → `v0.5.0-rc.2` 在 OpenWrt（`n182`）、macOS（本机）、Windows（`192.168.3.144`）全自动完成，验证 `mynetd/mynet/gnb/utcd/desktop` 版本全更新且隧道无人工干预自动恢复。
-  - **测试 2（恶意篡改拦截）**：改 1 字节产物或伪造签名，验证客户端拒绝替换且原服务零中断。
-  - **测试 3（坏包自动回滚）**：发布一个启动即退出/无法连健康接口的故意损坏版本，验证 90s 内自动回滚到 `rc.1` 并拉黑坏版本。
+### Milestone 2 · 配套切换
+
+- [x] 完成独立 CLI 调用、配套校验、暂存、互斥、恢复和 MCP 状态查询代码。
+- [x] 隔离测试覆盖缺件、版本错误、启动失败、健康失败、备份缺失、并发与提交权。
+- [ ] 在真实服务管理器上验证停启、执行器异常退出和断电恢复。准备每个平台的离线恢复包。
+
+### Milestone 3 · 灰度演练
+
+- [ ] 在各平台由已安装的 beta 版本切换至新 beta。验证版本、MCP 工具清单和执行 CLI 的只读检查，记录断连时长。
+- [ ] 模拟签名错误、启动即退出、MCP 无响应和失败版本重复下发，验证旧服务恢复及拉黑。
+- [ ] 分别验证 GNB 四件套切换后隧道可用、UTC 恢复租约、Desktop 壳更新后仍可管理 Agent。
+- [ ] OpenWrt 独立验收，未通过前不参与通用静默升级。
 
 ### Milestone 4：正式版（GA）发行与运维收口（1–2 天）
 - [ ] 打首个正式版 Tag（如 `v0.5.0`），在 `192.168.100.20` 跑通一键全平台编译、签名、公证、上传。
