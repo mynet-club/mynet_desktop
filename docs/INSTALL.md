@@ -396,6 +396,54 @@ UI 不自己拼状态。
 
 ---
 
+## 常见问题（macOS Desktop）
+
+### 启动器 / Spotlight 里搜到两个 MyNet Desktop
+
+**成因**：`make app-build`（`cargo tauri build`）把 `.app` 产在
+`app/src-tauri/target/release/bundle/macos/MyNet Desktop.app`。该路径在用户主目录下，
+Spotlight 会索引；pkg 又把安装版放到 `/Applications/MyNet Desktop.app`。两处同名、
+同 `CFBundleIdentifier=club.mynet.desktop`，启动器里就并列两个（点开开发版的那个还
+不带 launchd 服务）。旧 DMG 挂载卷留下的 LaunchServices 登记也会贡献失效条目。
+
+**处理**：
+
+```bash
+cd mynet_desktop
+make clean-launcher-dupes          # 只列出重复项与将要做的事
+make clean-launcher-dupes-apply    # 注销 /Applications 以外的登记，并删掉本仓 target 构建产物
+```
+
+`make app-build / app-dev / app-check` 会先放
+`app/src-tauri/target/.metadata_never_index`：**新建**的 target 树从第一次落盘起就
+不被 Spotlight 索引。已经建好且被索引过的 target，后加的标记不会回溯生效 —— 先跑
+上面的清理；仍反复出现时 `rm -rf app/src-tauri/target` 后重建一次即可。构建产物
+删掉后可用 `make app-build` 重建，不影响已安装的
+`/Applications/MyNet Desktop.app`。
+
+### 启动 Desktop 后菜单栏没有图标
+
+先确认 App 自己有没有建出托盘（在终端里直接跑一次，日志出现
+`[mynet-desktop] system tray initialized` 就说明托盘对象已创建）：
+
+```bash
+/Applications/MyNet\ Desktop.app/Contents/MacOS/mynet-desktop
+```
+
+如果日志有这一行、菜单栏却看不到，通常是 **菜单栏收纳工具**（Ice、Bartender 等）
+把新图标放进了「隐藏区」：图标其实在，只是被移出可见区域。验证方法：
+
+```bash
+osascript -e 'quit app "Ice"'          # 临时退出收纳工具
+open -a "/Applications/MyNet Desktop.app"
+```
+
+退出后图标会出现在菜单栏右侧；确认无误后重新打开 Ice，在 Ice 的隐藏区把
+「MyNet Desktop」拖回可见区即可。系统菜单栏本身太满时（尤其带刘海的 MacBook），
+新图标也会被系统移出可见区，同样需要清理几个不用的菜单栏项。
+
+---
+
 ## 待办（别当已完成）
 
 | 项 | 说明 |

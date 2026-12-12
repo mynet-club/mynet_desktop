@@ -99,22 +99,38 @@ pack-all: pack-linux
 	@ls -la $(DIST) 2>/dev/null || true
 
 # ── Tauri v2 桌面客户端（阶段 1 旁路 MVP）──────────────────────
-.PHONY: app-check app-dev app-build pack-windows-all pack-darwin-all pack-linux-all release-linux release-windows release-darwin release-all upload
+.PHONY: app-check app-dev app-build app-index-guard clean-launcher-dupes clean-launcher-dupes-apply pack-windows-all pack-darwin-all pack-linux-all release-linux release-windows release-darwin release-all upload
 
 AGENT_DIR ?= ../mynet_agent
 GNB_DIR   ?= ../mynet_gnb
 
-app-check:
+# target/ 里的 .app 会被 Spotlight 索引，于是「启动器（Spotlight）」里与
+# /Applications 的安装版同名并列出现两个 MyNet Desktop。构建前先放索引豁免标记，
+# 让 cargo 产物从第一次落盘起就不进 Spotlight（已有旧索引用 clean-launcher-dupes 清）。
+APP_TARGET_DIR ?= app/src-tauri/target
+
+app-index-guard:
+	@mkdir -p "$(APP_TARGET_DIR)"
+	@touch "$(APP_TARGET_DIR)/.metadata_never_index"
+
+app-check: app-index-guard
 	@echo "▸ app-check（Tauri Rust 单元测试）"
 	@cd app/src-tauri && cargo test
 
-app-dev:
+app-dev: app-index-guard
 	@echo "▸ app-dev（Tauri 开发模式）"
 	@cd app/src-tauri && cargo tauri dev
 
-app-build:
+app-build: app-index-guard
 	@echo "▸ app-build（Tauri 打包构建）"
 	@cd app/src-tauri && cargo tauri build
+
+# 清掉「启动器里两个 MyNet Desktop」：默认只列出会做什么，--apply 才删本仓构建产物。
+clean-launcher-dupes:
+	@sh scripts/clean-launcher-dupes.sh
+
+clean-launcher-dupes-apply:
+	@sh scripts/clean-launcher-dupes.sh --yes
 
 # ── 随仓多包入口（构建机 runner 与本机共用）──────────────────────
 # Windows / macOS 依次产出 Agent（命令行瘦版）+ Lite（托盘+WebUI）+ Desktop（Tauri 桌面）三包
