@@ -244,15 +244,41 @@ else
 fi
 
 if command -v pkgbuild >/dev/null 2>&1; then
+  # 禁止 Installer 的 bundle relocation：机器上若存在同 CFBundleIdentifier 的
+  # 其它 .app 副本（开发构建产物、~/Downloads 残留），Installer 会把包内容装到
+  # 那个路径，/Applications 反而没有 —— 2026-12-12 本机全新安装实测装进了
+  # target/release/bundle/macos/。用 --analyze 生成 component plist，把所有
+  # .app 条目的 BundleIsRelocatable 设为 false，强制落到 --install-location。
+  COMPONENT_PLIST=""
+  if [ -d "$PAYLOAD/Applications/MyNet Desktop.app" ] || [ -d "$PAYLOAD/Applications/MyNet.app" ]; then
+    _cp="$STAGE/Components.plist"
+    if pkgbuild --root "$PAYLOAD" --analyze "$_cp" >/dev/null 2>&1; then
+      _n=$(/usr/libexec/PlistBuddy -c "Print" "$_cp" 2>/dev/null | grep -c "RootRelativeBundlePath" || true)
+      _i=0
+      while [ "$_i" -lt "$_n" ]; do
+        _rel=$(/usr/libexec/PlistBuddy -c "Print :$_i:RootRelativeBundlePath" "$_cp" 2>/dev/null || true)
+        case "$_rel" in
+          *.app)
+            if ! /usr/libexec/PlistBuddy -c "Set :$_i:BundleIsRelocatable false" "$_cp" 2>/dev/null; then
+              /usr/libexec/PlistBuddy -c "Add :$_i:BundleIsRelocatable bool false" "$_cp" 2>/dev/null || true
+            fi
+            ;;
+        esac
+        _i=$((_i+1))
+      done
+      COMPONENT_PLIST="$_cp"
+    fi
+  fi
+
   # --ownership recommended：root:wheel，与系统目录一致
-  pkgbuild \
-    --root "$PAYLOAD" \
+  set -- --root "$PAYLOAD" \
     --scripts "$SCRIPTS" \
     --identifier "$PKG_ID" \
     --version "${VERSION#v}" \
     --install-location / \
-    --ownership recommended \
-    "$PKG"
+    --ownership recommended
+  [ -n "$COMPONENT_PLIST" ] && set -- "$@" --component-plist "$COMPONENT_PLIST"
+  pkgbuild "$@" "$PKG"
 else
   XAR_BIN=$(command -v xar 2>/dev/null || ([ -x /opt/osxcross/bin/xar ] && echo /opt/osxcross/bin/xar) || true)
   MKBOM_BIN=$(command -v mkbom 2>/dev/null || ([ -x /usr/local/bin/mkbom ] && echo /usr/local/bin/mkbom) || true)
