@@ -76,17 +76,17 @@ build_gnb_for() {
       if [ "$_arch" = "arm64" ] && [ "$(uname -m)" != "aarch64" ]; then
         _cc="${LINUX_ARM64_CC:-aarch64-linux-gnu-gcc}"
       fi
-      (cd "$_src_copy" && make -f Makefile.linux CC="$_cc" -j4)
+      (cd "$_src_copy" && make -f Makefile.linux CC="$_cc" -j4) >&2
       cp "$_src_copy/gnb" "$_src_copy/gnb_ctl" "$_src_copy/gnb_crypto" "$_src_copy/gnb_es" "$_out/"
       ;;
     windows)
-      (cd "$_src_copy" && make -f Makefile.mingw_x86_64 CC="${WIN_CC:-x86_64-w64-mingw32-gcc}" CFLAGS="-DSIGALRM=14" -j4)
+      (cd "$_src_copy" && make -f Makefile.mingw_x86_64 CC="${WIN_CC:-x86_64-w64-mingw32-gcc}" CFLAGS="-DSIGALRM=14" -j4) >&2
       cp "$_src_copy/gnb.exe" "$_src_copy/gnb_ctl.exe" "$_src_copy/gnb_crypto.exe" "$_src_copy/gnb_es.exe" "$_out/"
       ;;
     darwin)
       _cc="${DARWIN_ARM64_CC:-oa64-clang}"
       [ "$_arch" = "amd64" ] && _cc="${DARWIN_AMD64_CC:-o64-clang}"
-      (cd "$_src_copy" && make -f Makefile.Darwin CC="$_cc" -j4)
+      (cd "$_src_copy" && make -f Makefile.Darwin CC="$_cc" -j4) >&2
       cp "$_src_copy/gnb" "$_src_copy/gnb_ctl" "$_src_copy/gnb_crypto" "$_src_copy/gnb_es" "$_out/"
       ;;
   esac
