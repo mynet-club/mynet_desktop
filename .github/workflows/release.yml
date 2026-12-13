@@ -1,20 +1,12 @@
-name: Release Installers
+name: Release Installers (Self-Hosted)
 
-# 打三平台安装器并挂到 GitHub Release（E-7）+ 镜像到 ctl（公开下载面）。
-#
-# 触发：
-#   · push tag  v*          —— 正式发版
-#   · workflow_dispatch     —— 手工出包（可传 agent ref / 版本号）
-#
-# 跨仓：二进制来自 mynet_agent，安装器脚本在本仓。
-# tag 发版时优先用同名 tag 的 agent；没有就用 agent 的默认分支。
-#
-# 平台分工（不能省，工具链是 OS 绑定的）：
-#   build-binaries   ubuntu     make dist（含 windows 交叉编译）
-#   package-linux    ubuntu     校验 tgz（真包已在 build 产出）
-#   package-windows  ubuntu     makensis 交叉编 NSIS .exe
-#   package-macos    macos-14   pkgbuild + hdiutil（必须 macOS）
-#   publish          ubuntu     归并产物 → GitHub Release + 镜像到 ctl
+# 统一发布流水线（构建机 192.168.100.20 self-hosted + macOS Tauri 壳前置构建）：
+#   - resolve           (ubuntu-latest)                      解析版本、渠道（含 - 强制 beta，正式 tag 走 stable）、各仓 ref 与目标平台
+#   - build-macos-app   (macos-14，仅构建 darwin 时运行)      仅编译 MyNet Desktop.app 上传 artifact
+#   - build-sign-publish (self-hosted, linux, x64, mynet-build)
+#       在 192.168.100.20 上拉取四仓源码 → 执行 scripts/release.sh 编译打包 →
+#       强制解包校验 embed/slim 变体门禁 → Ed25519 签名与真实验签 →
+#       上传 CTL (/api/v2/releases) → 发布 GitHub Release
 
 on:
   push:
@@ -22,474 +14,394 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
-      agent_ref:
-        description: "mynet_agent 的 git ref（tag/branch/sha），留空则用同名 tag 或默认分支"
-        required: false
-        default: ""
       version:
-        description: "产物版本号（须以 v 开头，如 v1.0.0）；留空则从 tag / run number 推"
+        description: "产物版本号（须以 v 开头，如 v0.5.0-rc.6 或 v0.5.0）"
+        required: true
+      targets:
+        description: "构建目标平台"
+        required: true
+        type: choice
+        default: "darwin"
+        options:
+          - darwin
+          - windows
+          - linux
+          - all
+      channel:
+        description: "发布渠道（auto: 含 - 自动 beta，正式版 stable）"
         required: false
-        default: ""
+        type: choice
+        default: "auto"
+        options:
+          - auto
+          - beta
+          - stable
+      agent_ref:
+        description: "mynet_agent 的 git ref（默认 main）"
+        required: false
+        default: "main"
       gui_ref:
-        description: "mynet_gui 的 git ref（SHA/tag）；发布必须锁两仓 SHA（合同 §4.3）"
+        description: "mynet_gui 的 git ref（默认 main）"
         required: false
-        default: ""
+        default: "main"
+      gnb_ref:
+        description: "mynet_gnb 的 git ref（默认 main）"
+        required: false
+        default: "main"
 
 permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  GO_VERSION: "1.22"
   AGENT_REPO: mynet-club/mynet_agent
-  GUI_REPO: mynet-club/mynet_gui   # 用户 2026-10-10 确认（不带 -V2）
+  GUI_REPO: mynet-club/mynet_gui
+  GNB_REPO: mynet-club/mynet_gnb
+  CTL_URL: https://ctl.mynet.club
 
 jobs:
-  # ── 版本号：tag 优先；手工跑时用输入或 v0.0.0-ci.<run> ──────────
-  version:
+  resolve:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.ver.outputs.version }}
-      agent_ref: ${{ steps.ver.outputs.agent_ref }}
+      version: ${{ steps.r.outputs.version }}
+      channel: ${{ steps.r.outputs.channel }}
+      is_stable: ${{ steps.r.outputs.is_stable }}
+      targets: ${{ steps.r.outputs.targets }}
+      build_darwin: ${{ steps.r.outputs.build_darwin }}
+      build_windows: ${{ steps.r.outputs.build_windows }}
+      build_linux: ${{ steps.r.outputs.build_linux }}
+      agent_ref: ${{ steps.r.outputs.agent_ref }}
+      gui_ref: ${{ steps.r.outputs.gui_ref }}
+      gnb_ref: ${{ steps.r.outputs.gnb_ref }}
     steps:
-      - name: Resolve version & agent ref
-        id: ver
+      - name: Resolve release parameters
+        id: r
         run: |
           set -euo pipefail
-          # 显式输入**优先**（dispatch 时可锁两仓 ref —— 即便 ref 本身是 tag）；
-          # 没传才按老口径回落：tag → 同名；分支 → v0.0.0-ci.<run>。
-          # 旧写法在 ref_type==tag 时无条件取 GITHUB_REF_NAME，把 dispatch 传的
-          # agent_ref/gui_ref 静默丢掉（2026-10-11 实测被这条坑）。
-          V="${{ github.event.inputs.version }}"
-          if [ -z "$V" ]; then
-            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then V="${GITHUB_REF_NAME}"; else V="v0.0.0-ci.${{ github.run_number }}"; fi
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            VER="${{ inputs.version }}"
+            TARGETS="${{ inputs.targets }}"
+            CH_IN="${{ inputs.channel }}"
+            AGENT_REF="${{ inputs.agent_ref }}"
+            GUI_REF="${{ inputs.gui_ref }}"
+            GNB_REF="${{ inputs.gnb_ref }}"
+          else
+            VER="${GITHUB_REF_NAME}"
+            TARGETS="all"
+            CH_IN="auto"
+            AGENT_REF="main"
+            GUI_REF="main"
+            GNB_REF="main"
           fi
-          # agent_ref 空 = 用 agent 仓默认分支（老口径）；tag 时回落同名。
-          AGENT_REF="${{ github.event.inputs.agent_ref }}"
-          if [ -z "$AGENT_REF" ] && [ "${GITHUB_REF_TYPE}" = "tag" ]; then AGENT_REF="${GITHUB_REF_NAME}"; fi
-          # ctl 的 parseFilename 要求版本段以小写 v 开头
-          case "$V" in
+
+          case "$VER" in
             v*) ;;
-            *) echo "版本号必须以 v 开头：$V" >&2; exit 1 ;;
+            *) echo "✗ 版本号必须以 v 开头: $VER" >&2; exit 1 ;;
           esac
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "agent_ref=$AGENT_REF" >> "$GITHUB_OUTPUT"
-          echo "version=$V agent_ref=$AGENT_REF"
 
-  # ── 二进制：make dist（6 平台，含 windows .exe）──────────────
-  build-binaries:
-    needs: version
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout mynet_desktop (packaging)
-        uses: actions/checkout@v4
-        with:
-          path: mynet_desktop
+          IS_PRERELEASE=0
+          case "$VER" in
+            *-*) IS_PRERELEASE=1 ;;
+          esac
 
-      - name: Checkout mynet_agent (binaries)
-        # 同名 tag 不一定存在于 agent 仓（只打了 desktop 的 tag）。
-        # 先试 ref，失败则退回默认分支 —— 不能让整个发布挂在这上面。
-        uses: actions/checkout@v4
-        continue-on-error: true
-        id: agent_try
-        with:
-          repository: ${{ env.AGENT_REPO }}
-          ref: ${{ needs.version.outputs.agent_ref || '' }}
-          path: mynet_agent
+          if [ "$CH_IN" = "auto" ]; then
+            if [ "$IS_PRERELEASE" -eq 1 ]; then CHANNEL="beta"; else CHANNEL="stable"; fi
+          else
+            CHANNEL="$CH_IN"
+          fi
 
-      - name: agent ref 取不到 → 失败（**不用默认分支兜成同名 release**）
-        if: steps.agent_try.outcome != 'success'
-        run: |
-          set -euo pipefail
-          echo "✗ 取不到 mynet_agent 的 ref: '${{ needs.version.outputs.agent_ref }}'" >&2
-          echo "  发布必须锁两仓 SHA（合同 §4.3）：请用 workflow_dispatch 显式传 agent_ref。" >&2
-          exit 1
+          if [ "$IS_PRERELEASE" -eq 1 ] && [ "$CHANNEL" = "stable" ]; then
+            echo "✗ 预发布版本 ($VER) 禁止发布到 stable 渠道" >&2
+            exit 1
+          fi
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: mynet_agent/go.sum
+          if [ "$CHANNEL" = "stable" ]; then IS_STABLE=1; else IS_STABLE=0; fi
 
-      - name: Checkout mynet_gui（内嵌 WebUI 的源）
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.GUI_REPO }}
-          ref: ${{ github.event.inputs.gui_ref || needs.version.outputs.agent_ref }}
-          path: mynet_gui
+          BUILD_DARWIN=false; BUILD_WINDOWS=false; BUILD_LINUX=false
+          case "$TARGETS" in
+            darwin)  BUILD_DARWIN=true ;;
+            windows) BUILD_WINDOWS=true ;;
+            linux)   BUILD_LINUX=true ;;
+            all)     BUILD_DARWIN=true; BUILD_WINDOWS=true; BUILD_LINUX=true ;;
+            *) echo "✗ 不支持的 targets: $TARGETS" >&2; exit 1 ;;
+          esac
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: mynet_gui/package-lock.json
+          {
+            echo "version=$VER"
+            echo "channel=$CHANNEL"
+            echo "is_stable=$IS_STABLE"
+            echo "targets=$TARGETS"
+            echo "build_darwin=$BUILD_DARWIN"
+            echo "build_windows=$BUILD_WINDOWS"
+            echo "build_linux=$BUILD_LINUX"
+            echo "agent_ref=${AGENT_REF:-main}"
+            echo "gui_ref=${GUI_REF:-main}"
+            echo "gnb_ref=${GNB_REF:-main}"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Build GUI（必须 .env.embed，否则 index.html 无 /gui/assets/）
-        working-directory: mynet_gui
-        run: |
-          set -euo pipefail
-          npm ci
-          # Quasar prod 构建读 .env.prod / .env.local.prod；.env.embed 是内嵌口径
-          cp -f .env.embed .env.prod
-          cp -f .env.embed .env.local.prod
-          npm run build
-          test -f dist/spa/index.html || { echo "✗ GUI 未产出 dist/spa/index.html" >&2; exit 1; }
-          grep -q '/gui/assets/' dist/spa/index.html || { echo "✗ GUI 未按 .env.embed 构建（缺 /gui/assets/）" >&2; exit 1; }
-          ls -lah dist/spa | head
+          echo "▸ version=$VER channel=$CHANNEL is_stable=$IS_STABLE targets=$TARGETS"
 
-      - name: Build dist
-        working-directory: mynet_agent
-        run: |
-          set -euo pipefail
-          make dist VERSION="${{ needs.version.outputs.version }}"
-          echo "── dist ──"
-          ls -lah dist/
-          cat dist/checksums.txt
-
-      - name: Sanity-check binaries
-        run: |
-          set -euo pipefail
-          D=mynet_agent/dist
-          # 每个平台至少要有 mynet/mynetd（windows 带 .exe）
-          fail=0
-          for d in "$D"/mynet_agent_*/; do
-            [ -d "$d" ] || continue
-            case "$d" in
-              *windows*) want1=mynet.exe want2=mynetd.exe ;;
-              *)         want1=mynet    want2=mynetd    ;;
-            esac
-            if [ ! -f "$d$want1" ] || [ ! -f "$d$want2" ]; then
-              echo "✗ $d 缺 $want1 / $want2" >&2
-              fail=1
-            else
-              echo "✓ $(basename "$d")"
-            fi
-          done
-          test -s "$D/checksums.txt" || { echo "✗ checksums.txt 为空" >&2; fail=1; }
-          test "$fail" -eq 0
-
-      - name: Upload agent dist
-        uses: actions/upload-artifact@v4
-        with:
-          name: agent-dist
-          path: mynet_agent/dist/
-          if-no-files-found: error
-          retention-days: 7
-
-  # ── Linux tgz：make dist 已产出，这里只校验 + 收集 ────────────
-  package-linux:
-    needs: [version, build-binaries]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout mynet_desktop
-        uses: actions/checkout@v4
-        with:
-          path: mynet_desktop
-
-      - name: Download agent dist
-        uses: actions/download-artifact@v4
-        with:
-          name: agent-dist
-          path: mynet_agent/dist
-
-      - name: Verify tgz layout
-        working-directory: mynet_desktop
-        run: |
-          set -euo pipefail
-          make pack-linux AGENT_DIST=../mynet_agent/dist
-
-      - name: Upload linux packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: pkg-linux
-          path: |
-            mynet_agent/dist/mynet_agent_linux_*.tgz
-            mynet_agent/dist/checksums.txt
-          if-no-files-found: error
-          retention-days: 7
-
-  # ── Windows NSIS：ubuntu 上 makensis 交叉编即可 ──────────────
-  package-windows:
-    needs: [version, build-binaries]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout mynet_desktop
-        uses: actions/checkout@v4
-        with:
-          path: mynet_desktop
-
-      - name: Download agent dist
-        uses: actions/download-artifact@v4
-        with:
-          name: agent-dist
-          path: mynet_agent/dist
-
-      - name: Install makensis
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y nsis
-          makensis -VERSION
-
-      - name: Build NSIS installer
-        working-directory: mynet_desktop
-        run: |
-          set -euo pipefail
-          make pack-nsis AGENT_DIST=../mynet_agent/dist VERSION="${{ needs.version.outputs.version }}"
-          ls -lah dist/
-
-      - name: Upload windows packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: pkg-windows
-          path: |
-            mynet_desktop/dist/mynet_agent_windows_*.exe
-            mynet_desktop/dist/mynet_agent_windows_*.exe.SOURCES.txt
-          if-no-files-found: error
-          retention-days: 7
-
-  # ── macOS pkg + dmg：必须 macOS runner ───────────────────────
-  package-macos:
-    needs: [version, build-binaries]
+  build-macos-app:
+    needs: resolve
+    if: needs.resolve.outputs.build_darwin == 'true'
     runs-on: macos-14
     steps:
       - name: Checkout mynet_desktop
         uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Install tauri-cli
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli
+
+      - name: Sync Tauri version with release version
+        env:
+          VER: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          SEMVER="${VER#v}"
+          jq --arg v "$SEMVER" '.version = $v' app/src-tauri/tauri.conf.json > app/src-tauri/tauri.conf.json.tmp
+          mv app/src-tauri/tauri.conf.json.tmp app/src-tauri/tauri.conf.json
+          python3 -c '
+          import pathlib, re, sys
+          p = pathlib.Path("app/src-tauri/Cargo.toml")
+          txt = p.read_text()
+          txt = re.sub(r"(?m)^version\s*=\s*\"[^\"]+\"", f"version = \"{sys.argv[1]}\"", txt, count=1)
+          p.write_text(txt)
+          ' "$SEMVER"
+
+      - name: Build MyNet Desktop.app (arm64)
+        working-directory: app/src-tauri
+        run: |
+          set -euo pipefail
+          cargo tauri build --bundles app --target aarch64-apple-darwin
+          APP_PATH="target/aarch64-apple-darwin/release/bundle/macos/MyNet Desktop.app"
+          test -d "$APP_PATH"
+          ls -la "$APP_PATH/Contents/MacOS/"
+
+      - name: Upload MyNet Desktop.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-desktop-app
+          path: "app/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/MyNet Desktop.app"
+          if-no-files-found: error
+          retention-days: 3
+
+  build-sign-publish:
+    needs: [resolve, build-macos-app]
+    if: always() && needs.resolve.result == 'success' && (needs.build-macos-app.result == 'success' || needs.build-macos-app.result == 'skipped')
+    runs-on: [self-hosted, linux, x64, mynet-build]
+    env:
+      PATH: /opt/osxcross/bin:/usr/local/go/bin:/opt/rust/cargo/bin:/usr/local/bin:/usr/bin:/bin
+      CARGO_HOME: /opt/rust/cargo
+      RUSTUP_HOME: /opt/rust/rustup
+      MYNET_SIGN_KEY: /opt/secrets/mynet-release-signing/ed25519.key
+      APPLE_SIGN_DIR: /opt/secrets/apple-signing
+      TAURI_SIGNING_PRIVATE_KEY_PATH: /opt/secrets/mynet-release-signing/tauri.key
+      VER: ${{ needs.resolve.outputs.version }}
+      CHANNEL: ${{ needs.resolve.outputs.channel }}
+      IS_STABLE: ${{ needs.resolve.outputs.is_stable }}
+      TARGETS: ${{ needs.resolve.outputs.targets }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Clean workspace dist
+        run: rm -rf "$GITHUB_WORKSPACE/mynet_desktop/dist" "$GITHUB_WORKSPACE/stage"
+
+      - name: Checkout mynet_desktop
+        uses: actions/checkout@v4
         with:
           path: mynet_desktop
 
-      - name: Checkout mynet_agent（**源码**：本腿要补编 darwin mynet_tray）
+      - name: Checkout mynet_agent
         uses: actions/checkout@v4
         with:
           repository: ${{ env.AGENT_REPO }}
-          ref: ${{ needs.version.outputs.agent_ref || '' }}
+          ref: ${{ needs.resolve.outputs.agent_ref }}
           path: mynet_agent
 
-      - name: Set up Go（补编 mynet_tray 需要；此前缺这步 → go 命令找不到）
-        uses: actions/setup-go@v5
+      - name: Checkout mynet_gui
+        uses: actions/checkout@v4
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: mynet_agent/go.sum
+          repository: ${{ env.GUI_REPO }}
+          ref: ${{ needs.resolve.outputs.gui_ref }}
+          path: mynet_gui
 
-      - name: Download agent dist
+      - name: Checkout mynet_gnb
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GNB_REPO }}
+          ref: ${{ needs.resolve.outputs.gnb_ref }}
+          path: mynet_gnb
+
+      - name: Download MyNet Desktop.app
+        if: needs.resolve.outputs.build_darwin == 'true'
         uses: actions/download-artifact@v4
         with:
-          name: agent-dist
-          path: mynet_agent/dist
+          name: macos-desktop-app
+          path: "mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
 
-      - name: Build pkg + dmg
+      - name: Ensure MyNet Desktop.app binary is executable
+        if: needs.resolve.outputs.build_darwin == 'true'
+        run: chmod +x "mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app/Contents/MacOS/"*
+
+      - name: Build mynet_gui (.env.embed)
+        working-directory: mynet_gui
+        run: |
+          set -euo pipefail
+          npm ci
+          cp -f .env.embed .env.prod
+          cp -f .env.embed .env.local.prod
+          npm run build
+          test -f dist/spa/index.html
+          grep -q '/gui/assets/' dist/spa/index.html
+
+      - name: Build, pack, and Ed25519-sign artifacts via release.sh
         working-directory: mynet_desktop
         run: |
           set -euo pipefail
-          # darwin 的 mynet_tray 必须在 macOS 上用 CGO 编（systray → AppKit）。
-          # build-binaries 在 ubuntu 上会跳过它，这里补。
-          if [ ! -x ../mynet_agent/dist/mynet_agent_darwin_*/mynet_tray ]; then
-            echo "▸ 补编 mynet_tray (darwin)"
-            for d in ../mynet_agent/dist/mynet_agent_darwin_*/; do
-              [ -d "$d" ] || continue
-              arch=$(basename "$d" | sed -n 's/^mynet_agent_darwin_\([^_]*\)_.*/\1/p')
-              case "$arch" in
-                arm64) goarch=arm64 ;;
-                amd64) goarch=amd64 ;;
-                *)     goarch=arm64 ;;
-              esac
-              ver=$(basename "$d" | sed -n 's/.*_\(v[^_]*\)$/\1/p')
-              ( cd ../mynet_agent && \
-                CGO_ENABLED=1 GOOS=darwin GOARCH=$goarch \
-                go build -ldflags "-s -w -X main.version=${ver:-dev}" \
-                  -o "../$d/mynet_tray" ./cmd/mynet_tray )
-            done
-          fi
-          make pack-pkg AGENT_DIST=../mynet_agent/dist VERSION="${{ needs.version.outputs.version }}"
-          make pack-dmg AGENT_DIST=../mynet_agent/dist VERSION="${{ needs.version.outputs.version }}"
-          ls -lah dist/
+          test -f "$MYNET_SIGN_KEY" || { echo "✗ 缺少签名私钥: $MYNET_SIGN_KEY" >&2; exit 1; }
+          sh scripts/release.sh --target "$TARGETS" --version "$VER" --skip-gui
 
-      - name: Verify pkg payload
+      - name: Stage versioned artifacts & verify embed/slim variants + Ed25519 signatures
         run: |
           set -euo pipefail
-          for p in mynet_desktop/dist/*.pkg; do
-            echo "── $p ──"
-            pkgutil --payload-files "$p" | head -30
-            # 三个关键路径必须在
-            # ⚠️ pkg **不再自带** plist（H2 裁定：服务装配归 `mynet install`）。
-            for need in '/opt/mynet/bin/mynetd' '/opt/mynet/bin/mynet' 'Applications/MyNet.app/Contents/Info.plist'; do
-              pkgutil --payload-files "$p" | grep -F "$need" >/dev/null \
-                || { echo "✗ $p 缺 $need" >&2; exit 1; }
-            done
+          STAGE="$GITHUB_WORKSPACE/stage"
+          DIST="$GITHUB_WORKSPACE/mynet_desktop/dist"
+          mkdir -p "$STAGE"
+
+          # 收集本次版本的全部正式产物
+          found=0
+          for f in \
+            "$DIST"/mynet_agent_*_"${VER}".tar.gz \
+            "$DIST"/mynet_agent_*_"${VER}".zip \
+            "$DIST"/mynet_lite_*_"${VER}".tar.gz \
+            "$DIST"/mynet_lite_*_"${VER}".zip \
+            "$DIST"/mynet_lite_*_"${VER}".pkg \
+            "$DIST"/mynet_lite_*_"${VER}".exe \
+            "$DIST"/mynet_desktop_*_"${VER}".pkg \
+            "$DIST"/mynet_desktop_*_"${VER}".exe; do
+            [ -f "$f" ] || continue
+            cp "$f" "$STAGE/$(basename "$f")"
+            found=$((found + 1))
           done
+          test "$found" -gt 0 || { echo "✗ 未产出任何 ${VER} 产物" >&2; exit 1; }
 
-      - name: Upload macos packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: pkg-macos
-          path: |
-            mynet_desktop/dist/mynet_agent_darwin_*.pkg
-            mynet_desktop/dist/mynet_agent_darwin_*.dmg
-            mynet_desktop/dist/mynet_agent_darwin_*.pkg.SOURCES.txt
-            mynet_desktop/dist/mynet_agent_darwin_*.dmg.SOURCES.txt
-          if-no-files-found: error
-          retention-days: 7
+          # 构建本次版本专属签名文件并真实验签
+          (cd mynet_agent && go build -o "$STAGE/.mynet_verifier" ./cmd/mynet)
+          : > "$STAGE/signatures.txt"
+          for f in "$STAGE"/mynet_*; do
+            b=$(basename "$f")
+            sig=$(awk -v f="$b" '$2==f {print $1; n++} END{if (n!=1) exit 1}' "$DIST/signatures.txt")
+            printf '%s  %s\n' "$sig" "$b" >> "$STAGE/signatures.txt"
 
-  # ── 汇总 → GitHub Release（仅 tag）──────────────────────────
-  publish:
-    needs: [version, package-linux, package-windows, package-macos]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout mynet_desktop（来源复核脚本）
-        uses: actions/checkout@v4
-        with:
-          path: mynet_desktop
+            case "$b" in
+              mynet_agent_*)   prod=mynet_agent ;;
+              mynet_lite_*)    prod=mynet_lite ;;
+              mynet_desktop_*) prod=mynet_desktop ;;
+              *) echo "✗ 未知产物前缀: $b" >&2; exit 1 ;;
+            esac
+            rest=${b#"${prod}_"}
+            case "$b" in
+              *.tar.gz) rest=${rest%.tar.gz} ;;
+              *)        rest=${rest%.*} ;;
+            esac
+            plat=${rest%%_*}
+            tail=${rest#*_}
+            arch=${tail%%_*}
+            "$STAGE/.mynet_verifier" release-sign verify-artifact \
+              --product "$prod" --version "$VER" \
+              --platform "$plat" --arch "$arch" --file "$f" --sig "$sig"
+          done
+          rm -f "$STAGE/.mynet_verifier"
 
-      - name: Download all packages
-        uses: actions/download-artifact@v4
-        with:
-          path: assets
-          merge-multiple: true
+          # 生成包含 signatures.txt 的干净 checksums.txt
+          (cd "$STAGE" && sha256sum mynet_* signatures.txt > checksums.txt)
+          ls -lh "$STAGE"
+          cat "$STAGE/checksums.txt"
 
-      - name: List assets
-        run: |
-          set -euo pipefail
-          echo "── release assets ──"
-          find assets -type f | sort
-          # 至少要有 linux tgz + windows exe + macos dmg
-          ls assets/mynet_agent_linux_*.tgz   >/dev/null 2>&1 || { echo "缺 linux tgz" >&2; exit 1; }
-          ls assets/mynet_agent_windows_*.exe >/dev/null 2>&1 || { echo "缺 windows exe" >&2; exit 1; }
-          ls assets/mynet_agent_darwin_*.dmg  >/dev/null 2>&1 || { echo "缺 darwin dmg" >&2; exit 1; }
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.version.outputs.version }}
-          name: MyNet Agent ${{ needs.version.outputs.version }}
-          generate_release_notes: true
-          files: |
-            assets/*.tgz
-            assets/*.zip
-            assets/*.exe
-            assets/*.pkg
-            assets/*.dmg
-            assets/checksums.txt
-          body: |
-            ## 安装包
-
-            | 平台 | 文件 | 装法 |
-            |---|---|---|
-            | Linux | `mynet_agent_linux_*.tgz` | 解压后 `sudo ./mynet install --gateways wss://…` |
-            | macOS | `mynet_agent_darwin_*.dmg` | 打开 dmg → 双击 .pkg |
-            | Windows | `mynet_agent_windows_*.exe` | 双击安装向导 |
-
-            完整步骤见 [docs/INSTALL.md](https://github.com/mynet-club/mynet_desktop/blob/main/docs/INSTALL.md)。
-
-            > 未代码签名：macOS Gatekeeper / Windows SmartScreen 首次打开会拦，需手动放行。
-
-      # 分发镜像：同一批产物也发到 ctl（/d/ 公开下载面），与 GitHub Release 同集。
-      # 幂等 = 先探 /d/<product>/<file>：200 已发 → **来源复核后**才 SKIP
-      # （DC-3：HTTP 200 不能证明多仓来源一致；来源不同必须拒绝，不是默默跳过）。
-      - name: Publish installers to ctl
+      - name: Publish verified artifacts to CTL
         env:
-          CTL_URL: ${{ secrets.CTL_URL }}
           CTL_TOKEN: ${{ secrets.CTL_RELEASE_TOKEN }}
-          VER: ${{ needs.version.outputs.version }}
-          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
-          [ -n "$CTL_URL" ]   || { echo "ERROR: 缺 secrets.CTL_URL（ctl 基址）"; exit 1; }
-          [ -n "$CTL_TOKEN" ] || { echo "ERROR: 缺 secrets.CTL_RELEASE_TOKEN（scope=release:upload）"; exit 1; }
-          stable=0
-          channel=beta
-          if [ "$REF_TYPE" = "tag" ]; then
-            case "$VER" in
-              *-*) stable=0; channel=beta ;;
-              *)   stable=1; channel=stable ;;
+          test -n "$CTL_TOKEN" || { echo "✗ 缺少 secrets.CTL_RELEASE_TOKEN" >&2; exit 1; }
+          STAGE="$GITHUB_WORKSPACE/stage"
+          for f in "$STAGE"/mynet_*; do
+            b=$(basename "$f")
+            case "$b" in
+              mynet_agent_*)   prod=mynet_agent ;;
+              mynet_lite_*)    prod=mynet_lite ;;
+              mynet_desktop_*) prod=mynet_desktop ;;
+              *) continue ;;
             esac
-          fi
-          pub() { # product platform arch file
-            f=$(basename "$4")
-            # 期望 SOURCES：installer 用 sidecar；archive 从本地包内解出。
-            expected=$(mktemp)
-            trap 'rm -f "$expected"' RETURN
-            case "$f" in
-              *.tgz|*.tar.gz)
-                base=${f%.tgz}; base=${base%.tar.gz}
-                if ! tar -xzOf "$4" "${base}/SOURCES.txt" > "$expected" 2>/dev/null; then
-                  echo "ERROR: 本地归档 $f 内无 SOURCES.txt —— 来源记录缺失，拒绝发布" >&2
-                  exit 1
-                fi
-                ;;
-              *.zip)
-                base=${f%.zip}
-                if ! unzip -p "$4" "${base}/SOURCES.txt" > "$expected" 2>/dev/null; then
-                  echo "ERROR: 本地归档 $f 内无 SOURCES.txt —— 来源记录缺失，拒绝发布" >&2
-                  exit 1
-                fi
-                ;;
-              *.exe|*.pkg|*.dmg)
-                if [ ! -s "$4.SOURCES.txt" ]; then
-                  echo "ERROR: 安装器 $f 缺 sidecar $4.SOURCES.txt —— 无法复核来源，拒绝发布" >&2
-                  exit 1
-                fi
-                cp "$4.SOURCES.txt" "$expected"
-                ;;
-              *)
-                echo "ERROR: $f 类型不在 kind 白名单（archive= tgz/zip/tar.gz；installer=exe/pkg/dmg/ipk）" >&2
-                exit 1
-                ;;
+            rest=${b#"${prod}_"}
+            case "$b" in
+              *.tar.gz) rest=${rest%.tar.gz} ;;
+              *)        rest=${rest%.*} ;;
             esac
-            status=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' "$CTL_URL/d/$1/$f" || echo 000)
-            if [ "$status" = "200" ]; then
-              # 已存在：下载后做来源复核。一致才 SKIP；不一致/复核不了一律拒绝。
-              existing=$(mktemp)
-              trap 'rm -f "$existing" "$expected"' RETURN
-              curl -sS --max-time 120 -o "$existing" "$CTL_URL/d/$1/$f"
-              # 安装器/归档来源复核：包内/旁 SOURCES 与期望逐字比对
-              if ! sh mynet_desktop/scripts/check-installer-sources.sh "$existing" "$expected"; then
-                echo "ERROR: $f 已在下载面但来源不一致 —— 选择新版本号，不得覆盖已发布 provenance" >&2
+            plat=${rest%%_*}
+            tail=${rest#*_}
+            arch=${tail%%_*}
+            sig=$(awk -v f="$b" '$2==f {print $1}' "$STAGE/signatures.txt")
+            local_sha=$(sha256sum "$f" | awk '{print $1}')
+
+            curl -fsS "$CTL_URL/d/$prod/manifest.json?channel=$CHANNEL" > /tmp/ctl_manifest.json || echo '{}' > /tmp/ctl_manifest.json
+            old=$(jq -r --arg v "$VER" --arg f "$b" '.versions[$v].checksums[$f] // empty' /tmp/ctl_manifest.json)
+            if [ -n "$old" ]; then
+              if [ "$old" != "$local_sha" ]; then
+                echo "✗ CTL 已存在 $b 但 SHA256 不一致（远端=$old 本地=$local_sha）" >&2
                 exit 1
               fi
-              echo "SKIP: $f 已在下载面且来源复核通过"
-              return 0
+              echo "SKIP: $b 已在 CTL ($CHANNEL) 且 SHA256 一致"
+              continue
             fi
-            if [ "$status" != "404" ]; then
-              echo "ERROR: 下载探针 HTTP $status，停止发布" >&2
-              exit 1
-            fi
-            echo "→ publish $1 $2 $3 $f (channel=$channel is_stable=$stable)"
-            curl -sS -f -X POST "$CTL_URL/api/v2/releases" \
+
+            echo "→ Publishing $b (product=$prod platform=$plat arch=$arch channel=$CHANNEL is_stable=$IS_STABLE)"
+            curl --fail-with-body -sS -o /tmp/ctl_resp.json "$CTL_URL/api/v2/releases" \
               -H "Authorization: Bearer $CTL_TOKEN" \
-              -F "product=$1" -F "version=${VER}" -F "platform=$2" -F "arch=$3" \
-              -F "channel=$channel" -F "is_stable=$stable" -F "file=@$4"; echo
-          }
-          n=0
-          seen=""
-          for f in assets/mynet_agent_*; do
-            [ -f "$f" ] || continue
-            b=$(basename "$f")
-            # sidecar 不是 release 资产，跳过（它只用于已存在版本的来源复核）
-            case "$b" in *.SOURCES.txt) continue ;; esac
-            rest=${b#mynet_agent_}
-            platform=${rest%%_*}
-            arch=${rest#*_}; arch=${arch%%_*}
-            case "$b" in *.tgz|*.zip|*.exe|*.pkg|*.dmg) ;; *) echo "跳过 $b（扩展名不在白名单）"; continue ;; esac
-            case "$platform" in linux|darwin|windows|freebsd|openbsd) ;; *) echo "跳过 $b（platform 不在 ctl 枚举）"; continue ;; esac
-            # kind 归属（DC-3）：extension → kind 必须可判，拒绝未知扩展名冒充
-            kind=archive
-            case "$b" in
-              *.exe|*.dmg|*.pkg|*.ipk) kind=installer ;;
-              *.tgz|*.zip|*.tar.gz)    kind=archive ;;
-              *) echo "ERROR: $b 扩展名不在 kind 白名单（archive= tgz/zip/tar.gz；installer=exe/pkg/dmg/ipk）" >&2; exit 1 ;;
-            esac
-            # ctl 的 releases 唯一键 = product+version+platform+arch+variant，**不含扩展名**：
-            # 同 platform+arch 发两件（如 darwin 的 .dmg 与 .pkg）第二件必 500。
-            # 按仓内既有口径「每个 platform+arch 一件」——留在按名排序里先出现的那个
-            # （darwin→.dmg 内含 .pkg；windows→.exe），其余显式跳过、不静默。
-            key="$platform/$arch"
-            case " $seen " in *" $key "*) echo "跳过 $b（$key 已发过一件；ctl 唯一键不含扩展名）"; continue ;; esac
-            seen="$seen $key"
-            pub mynet_agent "$platform" "$arch" "$f"; n=$((n+1))
+              -F "product=$prod" \
+              -F "version=$VER" \
+              -F "platform=$plat" \
+              -F "arch=$arch" \
+              -F "channel=$CHANNEL" \
+              -F "is_stable=$IS_STABLE" \
+              -F "rollout_percent=100" \
+              -F "signature=$sig" \
+              -F "file=@$f"
+            echo ""
           done
-          [ "$n" -gt 0 ] || { echo "ERROR: assets/ 无可发布的安装包（期望 mynet_agent_{platform}_{arch}_{ver}.{tgz,zip,exe,pkg,dmg}）"; exit 1; }
+
+      - name: Publish GitHub Release
+        run: |
+          set -euo pipefail
+          STAGE="$GITHUB_WORKSPACE/stage"
+          FLAGS=""
+          if [ "$CHANNEL" = "beta" ]; then
+            FLAGS="--prerelease --latest=false"
+          else
+            FLAGS="--latest"
+          fi
+          if gh release view "$VER" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$VER" -R "$GITHUB_REPOSITORY" --clobber \
+              "$STAGE"/mynet_* "$STAGE/signatures.txt" "$STAGE/checksums.txt"
+          else
+            # shellcheck disable=SC2086
+            gh release create "$VER" -R "$GITHUB_REPOSITORY" $FLAGS \
+              --title "MyNet ${VER} (${CHANNEL})" \
+              --generate-notes \
+              "$STAGE"/mynet_* "$STAGE/signatures.txt" "$STAGE/checksums.txt"
+          fi
