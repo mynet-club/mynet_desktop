@@ -400,7 +400,14 @@ jobs:
           set -euo pipefail
           [ -n "$CTL_URL" ]   || { echo "ERROR: 缺 secrets.CTL_URL（ctl 基址）"; exit 1; }
           [ -n "$CTL_TOKEN" ] || { echo "ERROR: 缺 secrets.CTL_RELEASE_TOKEN（scope=release:upload）"; exit 1; }
-          stable=0; [ "$REF_TYPE" = "tag" ] && stable=1
+          stable=0
+          channel=beta
+          if [ "$REF_TYPE" = "tag" ]; then
+            case "$VER" in
+              *-*) stable=0; channel=beta ;;
+              *)   stable=1; channel=stable ;;
+            esac
+          fi
           pub() { # product platform arch file
             f=$(basename "$4")
             # 期望 SOURCES：installer 用 sidecar；archive 从本地包内解出。
@@ -451,11 +458,11 @@ jobs:
               echo "ERROR: 下载探针 HTTP $status，停止发布" >&2
               exit 1
             fi
-            echo "→ publish $1 $2 $3 $f (is_stable=$stable)"
+            echo "→ publish $1 $2 $3 $f (channel=$channel is_stable=$stable)"
             curl -sS -f -X POST "$CTL_URL/api/v2/releases" \
               -H "Authorization: Bearer $CTL_TOKEN" \
               -F "product=$1" -F "version=${VER}" -F "platform=$2" -F "arch=$3" \
-              -F "is_stable=$stable" -F "file=@$4"; echo
+              -F "channel=$channel" -F "is_stable=$stable" -F "file=@$4"; echo
           }
           n=0
           seen=""

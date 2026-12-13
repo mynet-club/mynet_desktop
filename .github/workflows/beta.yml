@@ -20,7 +20,16 @@ jobs:
       ID: ${{ inputs.release_id }}
       DIGEST: ${{ inputs.digest }}
     steps:
-      - name: Verify draft and signed artifacts
+      - name: Set up Go for variant and Ed25519 verification
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Checkout mynet_agent (verifier CLI)
+        uses: actions/checkout@v4
+        with:
+          repository: mynet-club/mynet_agent
+          path: mynet_agent
+      - name: Verify draft, unpacked variants, and Ed25519 signatures
         run: |
           set -euo pipefail
           [[ $ID =~ ^[0-9]+$ && $DIGEST =~ ^[a-f0-9]{64}$ ]]
@@ -34,12 +43,39 @@ jobs:
             gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$f"
           done
           echo "$DIGEST  checksums.txt" | sha256sum -c -
+          (cd mynet_agent && go build -o ../mynet_verifier ./cmd/mynet)
           for f in *.pkg *.tar.gz signatures.txt; do
             awk -v f="$f" '$2==f {print $1 "  " f}' checksums.txt | sha256sum -c -
             if [[ $f != signatures.txt ]]; then
-              awk -v f="$f" '$2==f && length($1)>40 {n++} END{exit n!=1}' signatures.txt
+              product=${f%%_darwin_*}
+              sig=$(awk -v f="$f" '$2==f {print $1; n++} END{if (n!=1) exit 1}' signatures.txt)
+              ./mynet_verifier release-sign verify-artifact \
+                --product "$product" --version "$version" \
+                --platform darwin --arch arm64 --file "$f" --sig "$sig"
             fi
           done
+          # 解包校验变体：mynet_lite 必须含 -tags=embed，mynet_agent 必须不含 embed
+          check_tar_variant() {
+            local tarfile=$1 want_embed=$2
+            local dir
+            dir=$(mktemp -d)
+            tar -xzf "$tarfile" -C "$dir"
+            local bin
+            bin=$(find "$dir" -type f -name mynetd | head -n1)
+            test -n "$bin"
+            local tags
+            tags=$(go version -m "$bin" | awk '$1=="build" && $2 ~ /^-tags=/ { sub(/^-tags=/, "", $2); print $2 }' || true)
+            local has_embed=0
+            [[ ",$tags," == *",embed,"* ]] && has_embed=1
+            rm -rf "$dir"
+            if [[ "$has_embed" != "$want_embed" ]]; then
+              echo "ERROR: $tarfile variant mismatch (want_embed=$want_embed, tags='$tags')" >&2
+              exit 1
+            fi
+          }
+          check_tar_variant "mynet_lite_darwin_arm64_${version}.tar.gz" 1
+          check_tar_variant "mynet_agent_darwin_arm64_${version}.tar.gz" 0
+          rm -f mynet_verifier
       - name: Publish verified files to beta only
         env:
           CTL_TOKEN: ${{ secrets.CTL_RELEASE_TOKEN }}

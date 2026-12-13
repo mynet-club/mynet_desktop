@@ -48,7 +48,7 @@ if [ ! -f "$SRCDIR/mynet${ext}" ]; then
   exit 1
 fi
 MYNETD_SRC="$SRCDIR/mynetd${ext}"
-if [ -n "$MYNETD_SLIM" ]; then
+if [ "$PRODUCT" = "mynet_agent" ] && [ -n "$MYNETD_SLIM" ]; then
   if [ ! -f "$MYNETD_SLIM" ]; then
     echo "✗ MYNETD_SLIM 不存在: $MYNETD_SLIM" >&2
     exit 1
@@ -58,6 +58,23 @@ fi
 if [ ! -f "$MYNETD_SRC" ]; then
   echo "✗ 缺少 $MYNETD_SRC" >&2
   exit 1
+fi
+# 变体硬门禁：mynet_lite 必须内嵌 WebUI（-tags=embed），mynet_agent 必须为瘦版（不含 embed）。
+# 防止 Makefile 命令行变量导出 MYNETD_SLIM 污染 mynet_lite 归档包（如 v0.5.0-rc.4 7.5MB 缺陷）。
+if command -v go >/dev/null 2>&1; then
+  _build_tags=$(go version -m "$MYNETD_SRC" 2>/dev/null | awk '$1=="build" && $2 ~ /^-tags=/ { sub(/^-tags=/, "", $2); print $2 }' || true)
+  _has_embed=0
+  case ",${_build_tags}," in
+    *,embed,*) _has_embed=1 ;;
+  esac
+  if [ "$PRODUCT" = "mynet_lite" ] && [ "$_has_embed" -ne 1 ]; then
+    echo "✗ 变体门禁失败: PRODUCT=mynet_lite 但 $MYNETD_SRC 缺少 -tags=embed（实际 tags='${_build_tags}'）" >&2
+    exit 1
+  fi
+  if [ "$PRODUCT" = "mynet_agent" ] && [ "$_has_embed" -eq 1 ]; then
+    echo "✗ 变体门禁失败: PRODUCT=mynet_agent 但 $MYNETD_SRC 包含 -tags=embed（应传入 MYNETD_SLIM 瘦版二进制）" >&2
+    exit 1
+  fi
 fi
 if [ -z "$GNB_DIR" ] || [ ! -f "$GNB_DIR/gnb${ext}" ]; then
   echo "✗ 请通过 GNB_DIR 指定包含 gnb${ext} 的目录" >&2

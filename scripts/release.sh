@@ -255,6 +255,44 @@ case "$TARGET" in
   *) echo "✗ 不支持的 --target: $TARGET（可选 linux|windows|darwin|all）" >&2; exit 2 ;;
 esac
 
+verify_dist_variants() {
+  if ! command -v go >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "▸ [3.5/4] 解包复核归档产物变体（mynet_lite=embed, mynet_agent=slim）"
+  for _arc in "$DIST_DIR"/mynet_lite_*_"${VERSION}".tar.gz "$DIST_DIR"/mynet_agent_*_"${VERSION}".tar.gz "$DIST_DIR"/mynet_lite_*_"${VERSION}".zip "$DIST_DIR"/mynet_agent_*_"${VERSION}".zip; do
+    [ -f "$_arc" ] || continue
+    _base=$(basename "$_arc")
+    _want_embed=0
+    case "$_base" in
+      mynet_lite_*) _want_embed=1 ;;
+    esac
+    _vdir=$(mktemp -d)
+    case "$_arc" in
+      *.zip) unzip -q "$_arc" -d "$_vdir" ;;
+      *)     tar -xzf "$_arc" -C "$_vdir" ;;
+    esac
+    _bin=$(find "$_vdir" -type f \( -name 'mynetd' -o -name 'mynetd.exe' \) | head -n 1)
+    if [ -z "$_bin" ]; then
+      rm -rf "$_vdir"
+      echo "✗ 归档 $_base 内缺少 mynetd" >&2
+      exit 1
+    fi
+    _tags=$(go version -m "$_bin" 2>/dev/null | awk '$1=="build" && $2 ~ /^-tags=/ { sub(/^-tags=/, "", $2); print $2 }' || true)
+    _has_embed=0
+    case ",${_tags}," in
+      *,embed,*) _has_embed=1 ;;
+    esac
+    rm -rf "$_vdir"
+    if [ "$_has_embed" -ne "$_want_embed" ]; then
+      echo "✗ 产物变体复核失败: $_base (want_embed=$_want_embed, tags='${_tags}')" >&2
+      exit 1
+    fi
+    echo "  ✓ $_base (embed=$_has_embed)"
+  done
+}
+
+verify_dist_variants
 generate_checksums
 sh "$SCRIPT_DIR/sign-release.sh" ed25519 "$DIST_DIR" "$AGENT_DIR"
 
