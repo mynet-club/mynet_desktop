@@ -1,6 +1,6 @@
 [package]
 name = "mynet-desktop"
-version = "0.5.0-rc.5"
+version = "0.5.0-rc.6"
 description = "MyNet Desktop — Tauri v2 native desktop shell and unified tray"
 authors = ["MyNet"]
 edition = "2021"
