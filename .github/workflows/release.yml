@@ -1,12 +1,12 @@
 name: Release Installers (Self-Hosted)
 
-# 统一发布流水线（构建机 192.168.100.20 self-hosted + macOS Tauri 壳前置构建）：
-#   - resolve           (ubuntu-latest)                      解析版本、渠道（含 - 强制 beta，正式 tag 走 stable）、各仓 ref 与目标平台
-#   - build-macos-app   (macos-14，仅构建 darwin 时运行)      仅编译 MyNet Desktop.app 上传 artifact
-#   - build-sign-publish (self-hosted, linux, x64, mynet-build)
-#       在 192.168.100.20 上拉取四仓源码 → 执行 scripts/release.sh 编译打包 →
+# 统一发布流水线（100% 跑在 192.168.100.20 self-hosted runner，不依赖 GitHub-hosted macos-14）：
+#   - 在 192.168.100.20 (mynet-build) 上直接完成：
+#       解析版本与渠道（含 - 强制 beta，正式 tag 走 stable）→
+#       拉取四仓源码 → 复用预置 macOS MyNet Desktop.app（如需打 darwin Desktop）→
+#       执行 scripts/release.sh 编译打包 →
 #       强制解包校验 embed/slim 变体门禁 → Ed25519 签名与真实验签 →
-#       上传 CTL (/api/v2/releases) → 发布 GitHub Release
+#       幂等上传 CTL (/api/v2/releases) → 发布 GitHub Release
 
 on:
   push:
@@ -63,20 +63,18 @@ env:
   CTL_URL: https://ctl.mynet.club
 
 jobs:
-  resolve:
+  build-sign-publish:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.r.outputs.version }}
-      channel: ${{ steps.r.outputs.channel }}
-      is_stable: ${{ steps.r.outputs.is_stable }}
-      targets: ${{ steps.r.outputs.targets }}
-      build_darwin: ${{ steps.r.outputs.build_darwin }}
-      build_windows: ${{ steps.r.outputs.build_windows }}
-      build_linux: ${{ steps.r.outputs.build_linux }}
-      agent_ref: ${{ steps.r.outputs.agent_ref }}
-      gui_ref: ${{ steps.r.outputs.gui_ref }}
-      gnb_ref: ${{ steps.r.outputs.gnb_ref }}
+    runs-on: [self-hosted, linux, x64, mynet-build]
+    env:
+      PATH: /opt/osxcross/bin:/usr/local/go/bin:/opt/rust/cargo/bin:/usr/local/bin:/usr/bin:/bin
+      CARGO_HOME: /opt/rust/cargo
+      RUSTUP_HOME: /opt/rust/rustup
+      MYNET_SIGN_KEY: /opt/secrets/mynet-release-signing/ed25519.key
+      APPLE_SIGN_DIR: /opt/secrets/apple-signing
+      TAURI_SIGNING_PRIVATE_KEY_PATH: /opt/secrets/mynet-release-signing/tauri.key
+      PREBUILT_MACOS_APP: /opt/mynet-club/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Resolve release parameters
         id: r
@@ -121,12 +119,10 @@ jobs:
 
           if [ "$CHANNEL" = "stable" ]; then IS_STABLE=1; else IS_STABLE=0; fi
 
-          BUILD_DARWIN=false; BUILD_WINDOWS=false; BUILD_LINUX=false
+          BUILD_DARWIN=false
           case "$TARGETS" in
-            darwin)  BUILD_DARWIN=true ;;
-            windows) BUILD_WINDOWS=true ;;
-            linux)   BUILD_LINUX=true ;;
-            all)     BUILD_DARWIN=true; BUILD_WINDOWS=true; BUILD_LINUX=true ;;
+            darwin|all) BUILD_DARWIN=true ;;
+            windows|linux) ;;
             *) echo "✗ 不支持的 targets: $TARGETS" >&2; exit 1 ;;
           esac
 
@@ -136,8 +132,6 @@ jobs:
             echo "is_stable=$IS_STABLE"
             echo "targets=$TARGETS"
             echo "build_darwin=$BUILD_DARWIN"
-            echo "build_windows=$BUILD_WINDOWS"
-            echo "build_linux=$BUILD_LINUX"
             echo "agent_ref=${AGENT_REF:-main}"
             echo "gui_ref=${GUI_REF:-main}"
             echo "gnb_ref=${GNB_REF:-main}"
@@ -145,79 +139,6 @@ jobs:
 
           echo "▸ version=$VER channel=$CHANNEL is_stable=$IS_STABLE targets=$TARGETS"
 
-  build-macos-app:
-    needs: resolve
-    if: needs.resolve.outputs.build_darwin == 'true'
-    runs-on: macos-14
-    steps:
-      - name: Checkout mynet_desktop
-        uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-
-      - name: Cache Cargo & target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app/src-tauri
-
-      - name: Install tauri-cli
-        uses: taiki-e/install-action@v2
-        with:
-          tool: tauri-cli
-
-      - name: Sync Tauri version with release version
-        env:
-          VER: ${{ needs.resolve.outputs.version }}
-        run: |
-          set -euo pipefail
-          SEMVER="${VER#v}"
-          jq --arg v "$SEMVER" '.version = $v' app/src-tauri/tauri.conf.json > app/src-tauri/tauri.conf.json.tmp
-          mv app/src-tauri/tauri.conf.json.tmp app/src-tauri/tauri.conf.json
-          python3 -c '
-          import pathlib, re, sys
-          p = pathlib.Path("app/src-tauri/Cargo.toml")
-          txt = p.read_text()
-          txt = re.sub(r"(?m)^version\s*=\s*\"[^\"]+\"", f"version = \"{sys.argv[1]}\"", txt, count=1)
-          p.write_text(txt)
-          ' "$SEMVER"
-
-      - name: Build MyNet Desktop.app (arm64)
-        working-directory: app/src-tauri
-        run: |
-          set -euo pipefail
-          cargo tauri build --bundles app --target aarch64-apple-darwin
-          APP_PATH="target/aarch64-apple-darwin/release/bundle/macos/MyNet Desktop.app"
-          test -d "$APP_PATH"
-          ls -la "$APP_PATH/Contents/MacOS/"
-
-      - name: Upload MyNet Desktop.app artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-desktop-app
-          path: "app/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/MyNet Desktop.app"
-          if-no-files-found: error
-          retention-days: 3
-
-  build-sign-publish:
-    needs: [resolve, build-macos-app]
-    if: always() && needs.resolve.result == 'success' && (needs.build-macos-app.result == 'success' || needs.build-macos-app.result == 'skipped')
-    runs-on: [self-hosted, linux, x64, mynet-build]
-    env:
-      PATH: /opt/osxcross/bin:/usr/local/go/bin:/opt/rust/cargo/bin:/usr/local/bin:/usr/bin:/bin
-      CARGO_HOME: /opt/rust/cargo
-      RUSTUP_HOME: /opt/rust/rustup
-      MYNET_SIGN_KEY: /opt/secrets/mynet-release-signing/ed25519.key
-      APPLE_SIGN_DIR: /opt/secrets/apple-signing
-      TAURI_SIGNING_PRIVATE_KEY_PATH: /opt/secrets/mynet-release-signing/tauri.key
-      VER: ${{ needs.resolve.outputs.version }}
-      CHANNEL: ${{ needs.resolve.outputs.channel }}
-      IS_STABLE: ${{ needs.resolve.outputs.is_stable }}
-      TARGETS: ${{ needs.resolve.outputs.targets }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
       - name: Clean workspace dist
         run: rm -rf "$GITHUB_WORKSPACE/mynet_desktop/dist" "$GITHUB_WORKSPACE/stage"
 
@@ -230,33 +151,38 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ env.AGENT_REPO }}
-          ref: ${{ needs.resolve.outputs.agent_ref }}
+          ref: ${{ steps.r.outputs.agent_ref }}
           path: mynet_agent
 
       - name: Checkout mynet_gui
         uses: actions/checkout@v4
         with:
           repository: ${{ env.GUI_REPO }}
-          ref: ${{ needs.resolve.outputs.gui_ref }}
+          ref: ${{ steps.r.outputs.gui_ref }}
           path: mynet_gui
 
       - name: Checkout mynet_gnb
         uses: actions/checkout@v4
         with:
           repository: ${{ env.GNB_REPO }}
-          ref: ${{ needs.resolve.outputs.gnb_ref }}
+          ref: ${{ steps.r.outputs.gnb_ref }}
           path: mynet_gnb
 
-      - name: Download MyNet Desktop.app
-        if: needs.resolve.outputs.build_darwin == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-desktop-app
-          path: "mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
-
-      - name: Ensure MyNet Desktop.app binary is executable
-        if: needs.resolve.outputs.build_darwin == 'true'
-        run: chmod +x "mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app/Contents/MacOS/"*
+      - name: Stage prebuilt MyNet Desktop.app (darwin)
+        if: steps.r.outputs.build_darwin == 'true'
+        run: |
+          set -euo pipefail
+          if [ ! -d "$PREBUILT_MACOS_APP" ]; then
+            echo "✗ 缺少预置 macOS Desktop 壳: $PREBUILT_MACOS_APP" >&2
+            echo "  请在本机 Mac 编好 MyNet Desktop.app 并同步到 192.168.100.20 该路径" >&2
+            exit 1
+          fi
+          DST="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
+          mkdir -p "$(dirname "$DST")"
+          rm -rf "$DST"
+          cp -a "$PREBUILT_MACOS_APP" "$DST"
+          chmod +x "$DST/Contents/MacOS/"*
+          ls -la "$DST/Contents/MacOS/"
 
       - name: Build mynet_gui (.env.embed)
         working-directory: mynet_gui
@@ -271,19 +197,23 @@ jobs:
 
       - name: Build, pack, and Ed25519-sign artifacts via release.sh
         working-directory: mynet_desktop
+        env:
+          VER: ${{ steps.r.outputs.version }}
+          TARGETS: ${{ steps.r.outputs.targets }}
         run: |
           set -euo pipefail
           test -f "$MYNET_SIGN_KEY" || { echo "✗ 缺少签名私钥: $MYNET_SIGN_KEY" >&2; exit 1; }
           sh scripts/release.sh --target "$TARGETS" --version "$VER" --skip-gui
 
-      - name: Stage versioned artifacts & verify embed/slim variants + Ed25519 signatures
+      - name: Stage versioned artifacts & verify Ed25519 signatures
+        env:
+          VER: ${{ steps.r.outputs.version }}
         run: |
           set -euo pipefail
           STAGE="$GITHUB_WORKSPACE/stage"
           DIST="$GITHUB_WORKSPACE/mynet_desktop/dist"
           mkdir -p "$STAGE"
 
-          # 收集本次版本的全部正式产物
           found=0
           for f in \
             "$DIST"/mynet_agent_*_"${VER}".tar.gz \
@@ -300,7 +230,6 @@ jobs:
           done
           test "$found" -gt 0 || { echo "✗ 未产出任何 ${VER} 产物" >&2; exit 1; }
 
-          # 构建本次版本专属签名文件并真实验签
           (cd mynet_agent && go build -o "$STAGE/.mynet_verifier" ./cmd/mynet)
           : > "$STAGE/signatures.txt"
           for f in "$STAGE"/mynet_*; do
@@ -328,7 +257,6 @@ jobs:
           done
           rm -f "$STAGE/.mynet_verifier"
 
-          # 生成包含 signatures.txt 的干净 checksums.txt
           (cd "$STAGE" && sha256sum mynet_* signatures.txt > checksums.txt)
           ls -lh "$STAGE"
           cat "$STAGE/checksums.txt"
@@ -336,6 +264,9 @@ jobs:
       - name: Publish verified artifacts to CTL
         env:
           CTL_TOKEN: ${{ secrets.CTL_RELEASE_TOKEN }}
+          VER: ${{ steps.r.outputs.version }}
+          CHANNEL: ${{ steps.r.outputs.channel }}
+          IS_STABLE: ${{ steps.r.outputs.is_stable }}
         run: |
           set -euo pipefail
           test -n "$CTL_TOKEN" || { echo "✗ 缺少 secrets.CTL_RELEASE_TOKEN" >&2; exit 1; }
@@ -386,6 +317,9 @@ jobs:
           done
 
       - name: Publish GitHub Release
+        env:
+          VER: ${{ steps.r.outputs.version }}
+          CHANNEL: ${{ steps.r.outputs.channel }}
         run: |
           set -euo pipefail
           STAGE="$GITHUB_WORKSPACE/stage"
