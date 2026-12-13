@@ -16,11 +16,22 @@ APPLE_NOTARIZE="${APPLE_NOTARIZE:-0}"
 sign_one_macho() {
   _f=$1
   [ -f "$_f" ] || return 0
+  _tsa="${APPLE_TIMESTAMP_URL:-http://timestamp.apple.com/ts01}"
+  if [ "$_tsa" != "none" ]; then
+    if "$RCODESIGN_BIN" sign \
+      --pem-file "$APPLE_SIGN_DIR/devid.pem" \
+      --pem-file "$APPLE_SIGN_DIR/devid.key" \
+      --code-signature-flags runtime \
+      --timestamp-url "$_tsa" \
+      "$_f"; then
+      return 0
+    fi
+    echo "  ⚠ Apple 时间戳服务 ($_tsa) 访问失败，降级为无外部时间戳的 Developer ID 签名：$(basename "$_f")" >&2
+  fi
   "$RCODESIGN_BIN" sign \
     --pem-file "$APPLE_SIGN_DIR/devid.pem" \
     --pem-file "$APPLE_SIGN_DIR/devid.key" \
     --code-signature-flags runtime \
-    --timestamp-url http://timestamp.apple.com/ts01 \
     "$_f"
 }
 

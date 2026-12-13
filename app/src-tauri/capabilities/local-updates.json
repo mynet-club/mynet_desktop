@@ -1,0 +1,8 @@
+{
+  "identifier": "local-updates",
+  "description": "Only Desktop update commands on the local MyNet GUI.",
+  "windows": ["main"],
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:8096/gui/*", "http://localhost:8096/gui/*"] },
+  "permissions": ["desktop-updates"]
+}

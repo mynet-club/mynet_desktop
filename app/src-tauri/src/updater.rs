@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::MenuItem;
 use tauri::{AppHandle, Manager, Runtime};
+use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// 首次后台检查延迟（避免刚启动抢占 CPU/网络）
@@ -18,6 +19,7 @@ pub enum UpdatePhase {
     Checking,
     Downloading,
     ReadyToRestart,
+    InstallerAvailable,
     UpToDate,
     Error,
 }
@@ -29,6 +31,7 @@ pub struct DesktopUpdateSnapshot {
     pub available_version: Option<String>,
     pub notes: Option<String>,
     pub ready_to_restart: bool,
+    pub installer_url: Option<String>,
     pub last_error: Option<String>,
 }
 
@@ -40,6 +43,7 @@ impl DesktopUpdateSnapshot {
             available_version: None,
             notes: None,
             ready_to_restart: false,
+            installer_url: None,
             last_error: None,
         }
     }
@@ -56,6 +60,7 @@ impl DesktopUpdateSnapshot {
                 Some(v) => format!("更新已就绪 v{v}（点击重启生效）"),
                 None => "更新已就绪（点击重启生效）".to_string(),
             },
+            UpdatePhase::InstallerAvailable => "下载新版安装包…".to_string(),
             UpdatePhase::UpToDate => "检查更新（已是最新）".to_string(),
             UpdatePhase::Error => "检查更新（重试）".to_string(),
         }
@@ -124,12 +129,14 @@ pub async fn check_and_prepare<R: Runtime>(
     tray_item: Option<&MenuItem<R>>,
 ) -> Result<DesktopUpdateSnapshot, String> {
     let state = app.state::<Arc<UpdaterState>>();
-    if !state.try_begin() {
+    if state.has_prepared() || !state.try_begin() {
         return Ok(state.snapshot());
     }
 
     let snap = state.update_snapshot(|s| {
         s.phase = UpdatePhase::Checking;
+        s.installer_url = None;
+        s.available_version = None;
         s.last_error = None;
     });
     sync_tray_label(tray_item, &snap);
@@ -155,6 +162,22 @@ pub async fn check_and_prepare<R: Runtime>(
         };
 
         let ver = update.version.clone();
+        // A full macOS package must be installed by Installer, never passed to
+        // the Tauri app archive unpacker.
+        if cfg!(target_os = "macos") && update.download_url.path().ends_with(".pkg") {
+            let url = &update.download_url;
+            if url.scheme() != "https"
+                || url.host_str() != Some("ctl.mynet.club")
+                || !url.path().starts_with("/d/mynet_desktop/")
+            {
+                return Err("安装包地址不是 MyNet 官方下载源".into());
+            }
+            return Ok(state.update_snapshot(|s| {
+                s.phase = UpdatePhase::InstallerAvailable;
+                s.available_version = Some(ver);
+                s.installer_url = Some(url.to_string());
+            }));
+        }
         let notes = update.body.clone();
         let dl_snap = state.update_snapshot(|s| {
             s.phase = UpdatePhase::Downloading;
@@ -204,6 +227,12 @@ pub async fn check_and_prepare<R: Runtime>(
 /// 应用已下载验签的更新并重启桌面端（不停止后台 mynetd 服务）。
 pub fn install_prepared_and_restart<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let state = app.state::<Arc<UpdaterState>>();
+    if let Some(url) = state.snapshot().installer_url {
+        return app
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| e.to_string());
+    }
     let prepared = state.prepared.lock().unwrap().take();
     let Some(PreparedUpdate { update, bytes }) = prepared else {
         return Err("当前没有已就绪的更新包".to_string());
@@ -223,7 +252,7 @@ pub fn on_tray_update_click<R: Runtime>(
     tray_item: MenuItem<R>,
 ) {
     let state = app.state::<Arc<UpdaterState>>();
-    if state.has_prepared() {
+    if state.has_prepared() || state.snapshot().installer_url.is_some() {
         if let Err(err) = install_prepared_and_restart(&app) {
             eprintln!("[mynet-desktop] install prepared update failed: {err}");
             let snap = state.update_snapshot(|s| {

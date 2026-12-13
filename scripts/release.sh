@@ -86,7 +86,20 @@ build_gnb_for() {
     darwin)
       _cc="${DARWIN_ARM64_CC:-oa64-clang}"
       [ "$_arch" = "amd64" ] && _cc="${DARWIN_AMD64_CC:-o64-clang}"
-      (cd "$_src_copy" && make -f Makefile.Darwin CC="$_cc" -j4) >&2
+      _path="$PATH"
+      if [ "$(uname -s)" != "Darwin" ]; then
+        _shim="$WORK_TMP/darwin_bin_shim"
+        mkdir -p "$_shim"
+        _ostrip=$(ls /opt/osxcross/bin/*-apple-darwin*-strip 2>/dev/null | head -n 1 || true)
+        if [ -n "$_ostrip" ] && [ -x "$_ostrip" ]; then
+          ln -sf "$_ostrip" "$_shim/strip"
+        else
+          printf '#!/bin/sh\nexit 0\n' > "$_shim/strip"
+          chmod +x "$_shim/strip"
+        fi
+        _path="$_shim:$_path"
+      fi
+      (cd "$_src_copy" && PATH="$_path" make -f Makefile.Darwin CC="$_cc" -j4) >&2
       cp "$_src_copy/gnb" "$_src_copy/gnb_ctl" "$_src_copy/gnb_crypto" "$_src_copy/gnb_es" "$_out/"
       ;;
   esac
@@ -102,6 +115,10 @@ build_agent_for() {
   [ "$_plat" = "windows" ] && _ext=".exe"
 
   _agent_flags="-s -w -X github.com/mynet-club/mynet_agent/mynet.Version=$VERSION -X github.com/mynet-club/mynet_agent/shared/utils.AppVersion=$VERSION"
+  case "$VERSION" in
+    *-rc.*|*-beta.*)
+      _agent_flags="$_agent_flags -X github.com/mynet-club/mynet_agent/mynet/upgrade.DefaultChannel=beta -X github.com/mynet-club/mynet_agent/mynet/upgrade.DefaultMode=notify" ;;
+  esac
   mkdir -p "$_stage"
   echo "▸ [2/4] 编译 mynet_agent (${_plat}/${_arch})"
 

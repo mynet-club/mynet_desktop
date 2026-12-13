@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "desktop-updates"
+description = "Query and apply Desktop updates from the embedded local dashboard."
+commands.allow = ["get_desktop_update_status", "check_desktop_update", "install_desktop_update"]
+
+[[permission]]
+identifier = "local-launcher"
+description = "Commands for the bundled service launcher."
+commands.allow = ["probe_local_api", "start_local_service", "open_in_browser", "get_upgrade_status", "trigger_service_upgrade_check", "set_upgrade_config"]
