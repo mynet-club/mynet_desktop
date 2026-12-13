@@ -71,6 +71,7 @@ jobs:
       CARGO_HOME: /opt/rust/cargo
       RUSTUP_HOME: /opt/rust/rustup
       MYNET_SIGN_KEY: /opt/secrets/mynet-release-signing/ed25519.key
+      MYNET_SIGN_PUB: /opt/secrets/mynet-release-signing/ed25519.pub
       APPLE_SIGN_DIR: /opt/secrets/apple-signing
       TAURI_SIGNING_PRIVATE_KEY_PATH: /opt/secrets/mynet-release-signing/tauri.key
       PREBUILT_MACOS_APP: /opt/mynet-club/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app
@@ -252,6 +253,7 @@ jobs:
             tail=${rest#*_}
             arch=${tail%%_*}
             "$STAGE/.mynet_verifier" release-sign verify-artifact \
+              --pub "$MYNET_SIGN_PUB" \
               --product "$prod" --version "$VER" \
               --platform "$plat" --arch "$arch" --file "$f" --sig "$sig"
           done
