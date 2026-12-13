@@ -90,7 +90,7 @@ cmd_ed25519() {
   _dist=$1
   _agent=$2
   if [ ! -f "$MYNET_SIGN_KEY" ]; then
-    echo "  ℹ 未找到 $MYNET_SIGN_KEY，跳过 Ed25519 产物签名"
+    echo "  ℹ 未找到 ${MYNET_SIGN_KEY}，跳过 Ed25519 产物签名"
     return 0
   fi
   echo "▸ 生成 $_dist/signatures.txt（Ed25519 产物签名）"

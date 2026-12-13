@@ -90,7 +90,10 @@ build_gnb_for() {
       if [ "$(uname -s)" != "Darwin" ]; then
         _shim="$WORK_TMP/darwin_bin_shim"
         mkdir -p "$_shim"
-        _ostrip=$(ls /opt/osxcross/bin/*-apple-darwin*-strip 2>/dev/null | head -n 1 || true)
+        _ostrip=""
+        for _candidate in /opt/osxcross/bin/*-apple-darwin*-strip; do
+          if [ -x "$_candidate" ]; then _ostrip=$_candidate; break; fi
+        done
         if [ -n "$_ostrip" ] && [ -x "$_ostrip" ]; then
           ln -sf "$_ostrip" "$_shim/strip"
         else
