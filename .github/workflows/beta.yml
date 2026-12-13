@@ -1,0 +1,67 @@
+name: Publish macOS beta
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Draft prerelease ID
+        required: true
+      digest:
+        description: SHA256 of checksums.txt
+        required: true
+permissions:
+  contents: write
+concurrency: publish-macos-beta
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ID: ${{ inputs.release_id }}
+      DIGEST: ${{ inputs.digest }}
+    steps:
+      - name: Verify draft and signed artifacts
+        run: |
+          set -euo pipefail
+          [[ $ID =~ ^[0-9]+$ && $DIGEST =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/$ID" > draft.json
+          jq -e '.draft and .prerelease' draft.json
+          version=$(jq -r .tag_name draft.json)
+          [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          for f in checksums.txt signatures.txt mynet_{agent,lite}_darwin_arm64_$version.tar.gz mynet_{lite,desktop}_darwin_arm64_$version.pkg; do
+            asset=$(jq -er --arg f "$f" '.assets[]|select(.name==$f)|.id' draft.json)
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$f"
+          done
+          echo "$DIGEST  checksums.txt" | sha256sum -c -
+          for f in *.pkg *.tar.gz signatures.txt; do
+            awk -v f="$f" '$2==f {print $1 "  " f}' checksums.txt | sha256sum -c -
+            if [[ $f != signatures.txt ]]; then
+              awk -v f="$f" '$2==f && length($1)>40 {n++} END{exit n!=1}' signatures.txt
+            fi
+          done
+      - name: Publish verified files to beta only
+        env:
+          CTL_TOKEN: ${{ secrets.CTL_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$CTL_TOKEN"
+          ctl=https://ctl.mynet.club
+          for f in *.tar.gz mynet_lite*.pkg mynet_desktop*.pkg; do
+            product=${f%%_darwin_*}
+            sig=$(awk -v f="$f" '$2==f{print $1}' signatures.txt)
+            curl -fsS "$ctl/d/$product/manifest.json?channel=beta" > manifest.json
+            old=$(jq -r --arg v "$VERSION" --arg f "$f" '.versions[$v].checksums[$f] // empty' manifest.json)
+            if [[ -n $old ]]; then
+              [[ $old == "$(sha256sum "$f" | cut -d' ' -f1)" ]]
+              jq -e --arg v "$VERSION" '.versions[$v].channel=="beta"' manifest.json
+              continue
+            fi
+            echo "Publishing $f"
+            curl --fail-with-body -sS -o response.json "$ctl/api/v2/releases" \
+              -H "Authorization: Bearer $CTL_TOKEN" -F "product=$product" -F "version=$VERSION" \
+              -F platform=darwin -F arch=arm64 -F channel=beta -F is_stable=0 \
+              -F rollout_percent=100 -F "signature=$sig" -F "file=@$f"
+          done
+      - name: Publish GitHub prerelease
+        run: gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url
