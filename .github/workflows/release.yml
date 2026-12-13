@@ -48,6 +48,11 @@ on:
         description: "mynet_gnb 的 git ref（默认 main）"
         required: false
         default: "main"
+      skip_existing:
+        description: "若 CTL 已存在同版本同产物则跳过上传（用于断点续传）"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -292,10 +297,15 @@ jobs:
             sig=$(awk -v f="$b" '$2==f {print $1}' "$STAGE/signatures.txt")
             local_sha=$(sha256sum "$f" | awk '{print $1}')
 
-            curl -fsS "$CTL_URL/d/$prod/manifest.json?channel=$CHANNEL" > /tmp/ctl_manifest.json || echo '{}' > /tmp/ctl_manifest.json
+            curl --http1.1 --retry 3 --retry-delay 3 -fsS "$CTL_URL/d/$prod/manifest.json?channel=$CHANNEL" > /tmp/ctl_manifest.json || echo '{}' > /tmp/ctl_manifest.json
             old=$(jq -r --arg v "$VER" --arg f "$b" '.versions[$v].checksums[$f] // empty' /tmp/ctl_manifest.json)
+            SKIP_EXISTING="${{ inputs.skip_existing || false }}"
             if [ -n "$old" ]; then
               if [ "$old" != "$local_sha" ]; then
+                if [ "$SKIP_EXISTING" = "true" ]; then
+                  echo "SKIP (existing, skip_existing=true): $b 已在 CTL ($CHANNEL)"
+                  continue
+                fi
                 echo "✗ CTL 已存在 $b 但 SHA256 不一致（远端=$old 本地=$local_sha）" >&2
                 exit 1
               fi
@@ -304,7 +314,7 @@ jobs:
             fi
 
             echo "→ Publishing $b (product=$prod platform=$plat arch=$arch channel=$CHANNEL is_stable=$IS_STABLE)"
-            curl --fail-with-body -sS -o /tmp/ctl_resp.json "$CTL_URL/api/v2/releases" \
+            curl --http1.1 --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 300 --fail-with-body -sS -o /tmp/ctl_resp.json "$CTL_URL/api/v2/releases" \
               -H "Authorization: Bearer $CTL_TOKEN" \
               -F "product=$prod" \
               -F "version=$VER" \
