@@ -73,37 +73,7 @@ fi
 
 # 若提供 --stage 与 --targets，按目标平台逐件核对预期产物完整性
 if [ -n "$STAGE_DIR" ] && [ -n "$TARGETS" ]; then
-  _expected=""
-  case "$TARGETS" in
-    darwin)
-      _expected="mynet_agent_darwin_arm64_${VERSION}.tar.gz mynet_lite_darwin_arm64_${VERSION}.tar.gz mynet_lite_darwin_arm64_${VERSION}.pkg mynet_desktop_darwin_arm64_${VERSION}.pkg"
-      ;;
-    windows)
-      _expected="mynet_agent_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.exe mynet_desktop_windows_amd64_${VERSION}.exe"
-      ;;
-    linux)
-      _expected="mynet_agent_linux_amd64_${VERSION}.tar.gz mynet_lite_linux_amd64_${VERSION}.tar.gz mynet_agent_linux_arm64_${VERSION}.tar.gz mynet_lite_linux_arm64_${VERSION}.tar.gz"
-      ;;
-    all)
-      _expected="mynet_agent_darwin_arm64_${VERSION}.tar.gz mynet_lite_darwin_arm64_${VERSION}.tar.gz mynet_lite_darwin_arm64_${VERSION}.pkg mynet_desktop_darwin_arm64_${VERSION}.pkg mynet_agent_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.exe mynet_desktop_windows_amd64_${VERSION}.exe mynet_agent_linux_amd64_${VERSION}.tar.gz mynet_lite_linux_amd64_${VERSION}.tar.gz mynet_agent_linux_arm64_${VERSION}.tar.gz mynet_lite_linux_arm64_${VERSION}.tar.gz"
-      ;;
-    *)
-      echo "✗ 不支持的 targets: $TARGETS" >&2
-      exit 1
-      ;;
-  esac
-
-  _missing=0
-  for _art in $_expected; do
-    if [ ! -f "$STAGE_DIR/$_art" ]; then
-      echo "✗ 缺少预期产物 ($TARGETS): $_art" >&2
-      _missing=$((_missing + 1))
-    fi
-  done
-  if [ "$_missing" -gt 0 ]; then
-    echo "✗ 共缺少 ${_missing} 件预期产物，中止发布" >&2
-    exit 1
-  fi
+  python3 "$(dirname "$0")/release_contract.py" stage "$STAGE_DIR" "$VERSION" "$TARGETS"
 fi
 
 echo "✓ 版本与产物完整性校验通过: $EXPECTED_PLAIN (Cargo.toml/Cargo.lock/tauri.conf${APP_PATH:+/App}${TARGETS:+/$TARGETS})"

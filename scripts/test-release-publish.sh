@@ -396,6 +396,13 @@ if sh "$VERIFY_VER" --version v0.5.0-rc.6 --repo-root "$FAKE_REPO" --app "$T/Fak
 else
   fail "D05a: 正常版本校验未通过"
 fi
+for bad in mynet_agent_linux_amd64_v0.5.0-rc.5.tar.gz mynet_lite_linux_x86_64_v0.5.0-rc.6.tar.gz mynet_desktop_linux_arm64_v0.5.0-rc.6.pkg; do
+  printf 'stale' > "$ST5/$bad"
+  if sh "$VERIFY_VER" --version v0.5.0-rc.6 --repo-root "$FAKE_REPO" --stage "$ST5" --targets linux >/dev/null 2>&1; then
+    fail "D05: accepted $bad"
+  fi
+  rm "$ST5/$bad"
+done
 printf '[[package]]\nname = "mynet-desktop"\nversion = "0.5.0-rc.5"\n' > "$FAKE_REPO/app/src-tauri/Cargo.lock"
 if ! sh "$VERIFY_VER" --version v0.5.0-rc.6 --repo-root "$FAKE_REPO" >/dev/null 2>&1; then
   pass "D05b: Cargo.lock 版本不符时拒绝"

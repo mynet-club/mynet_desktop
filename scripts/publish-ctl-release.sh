@@ -95,6 +95,8 @@ query_remote_artifact() {
 PLAN_FILE="$WORK_DIR/upload_plan.tsv"
 : > "$PLAN_FILE"
 ARTIFACT_COUNT=0
+# Partial batches are allowed for retries. No foreign names or versions.
+python3 "$CONTRACT" stage "$STAGE" "$VER" all subset
 
 # ── 阶段 1：全部产物本地校验 + 验签 + 远端预检（零上传） ──
 for f in "$STAGE"/mynet_*; do

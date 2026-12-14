@@ -22,6 +22,39 @@ def digest(path):
         return h.hexdigest()
 
 
+# Public installer/archive matrix. Tauri updater payloads live under updater/.
+TARGETS = {
+    "darwin": (("arm64",), "tar.gz", "pkg"),
+    "windows": (("amd64",), "zip", "exe"),
+    "linux": (("amd64", "arm64"), "tar.gz", None),
+}
+
+
+def validate_stage(stage, version, target="all", completeness="exact"):
+    require(re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9.-]+)?", version),
+            "Invalid release version: " + version)
+    require(target == "all" or target in TARGETS, "Unknown target: " + target)
+    expected = set()
+    for platform, (arches, archive, installer) in TARGETS.items():
+        if target not in ("all", platform):
+            continue
+        for arch in arches:
+            suffix = f"{platform}_{arch}_{version}"
+            for product in ("agent", "lite"):
+                expected.add(f"mynet_{product}_{suffix}.{archive}")
+            if installer:
+                for product in ("lite", "desktop"):
+                    expected.add(f"mynet_{product}_{suffix}.{installer}")
+    actual = set()
+    for path in Path(stage).glob("mynet_*"):
+        require(path.is_file() and path.stat().st_size > 0, "Empty or invalid artifact: " + path.name)
+        actual.add(path.name)
+    require(actual, "No MyNet release artifacts")
+    require(not actual - expected, "Unexpected artifacts: " + ", ".join(sorted(actual - expected)))
+    if completeness == "exact":
+        require(not expected - actual, "Missing artifacts: " + ", ".join(sorted(expected - actual)))
+
+
 def query(body, code, product, version, filename, channel, signature, updater, updater_sig):
     doc = json.loads(Path(body).read_text())
     require(isinstance(doc, dict), "Invalid CTL response")
@@ -104,7 +137,9 @@ def github(stage, channel, assets):
 
 if __name__ == "__main__":
     action, *args = sys.argv[1:]
-    if action == "query":
+    if action == "stage":
+        validate_stage(*args)
+    elif action == "query":
         print(query(*args) + "\t" + args[5])
     elif action == "package":
         package(*args)
