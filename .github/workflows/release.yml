@@ -353,8 +353,8 @@ jobs:
             gh release create "$VER" -R "$GITHUB_REPOSITORY" --title "MyNet ${VER} (${CHANNEL})" --generate-notes --draft
           fi
           refresh() {
-            release_id=$(gh release view "$VER" -R "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
-            gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.assets' > "$assets"
+            release_api_url=$(gh release view "$VER" -R "$GITHUB_REPOSITORY" --json apiUrl --jq .apiUrl)
+            gh api "$release_api_url" --jq '.assets' > "$assets"
             python3 "$CONTRACT" github "$STAGE" "$CHANNEL" "$assets" > "$pending"
           }
           refresh
