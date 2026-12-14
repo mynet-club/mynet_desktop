@@ -114,6 +114,9 @@ Section "核心组件（必选）" SEC_CORE
   File /nonfatal "${GNB_DIR}\gnb_crypto.exe"
   File /nonfatal "${GNB_DIR}\gnb_es.exe"
 !endif
+!ifdef UTC_DIR
+  File /nonfatal "${UTC_DIR}\utcd.exe"
+!endif
 !ifdef DESKTOP_EXE
   ; 完整桌面版与 Lite 托盘互斥：移除旧 Lite 托盘及自启项，防止双托盘
   Delete "$INSTDIR\bin\mynet_tray.exe"

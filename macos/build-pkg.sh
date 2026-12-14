@@ -61,6 +61,7 @@ arch=$(printf '%s' "$base" | sed -n 's/^mynet_agent_darwin_\([^_]*\)_.*/\1/p')
 
 DESKTOP_APP=${DESKTOP_APP:-}
 GNB_DIR=${GNB_DIR:-}
+UTC_DIR=${UTC_DIR:-}
 if [ -n "$DESKTOP_APP" ] && [ ! -d "$DESKTOP_APP" ]; then
   echo "✗ DESKTOP_APP 不存在: $DESKTOP_APP" >&2
   exit 1
@@ -68,6 +69,13 @@ fi
 if [ -n "$GNB_DIR" ] && [ ! -f "$GNB_DIR/gnb" ]; then
   echo "✗ GNB_DIR 缺少 gnb: $GNB_DIR" >&2
   exit 1
+fi
+if [ -n "$UTC_DIR" ] && [ ! -f "$UTC_DIR/utcd" ]; then
+  echo "✗ UTC_DIR 缺少 utcd: $UTC_DIR" >&2
+  exit 1
+fi
+if [ -z "$UTC_DIR" ] && [ -f "$ROOT/../mynet_utc/bin/macos/utcd" ]; then
+  UTC_DIR="$ROOT/../mynet_utc/bin/macos"
 fi
 
 PKG_ID=club.mynet.lite
@@ -96,6 +104,9 @@ if [ -n "$GNB_DIR" ]; then
       install -m 0755 "$GNB_DIR/$gb" "$PAYLOAD/opt/mynet/bin/$gb"
     fi
   done
+fi
+if [ -n "$UTC_DIR" ] && [ -f "$UTC_DIR/utcd" ]; then
+  install -m 0755 "$UTC_DIR/utcd" "$PAYLOAD/opt/mynet/bin/utcd"
 fi
 
 if [ -n "$DESKTOP_APP" ]; then

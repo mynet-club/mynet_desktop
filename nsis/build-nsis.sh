@@ -93,6 +93,7 @@ fi
 
 DESKTOP_EXE=${DESKTOP_EXE:-}
 GNB_DIR=${GNB_DIR:-}
+UTC_DIR=${UTC_DIR:-}
 if [ -n "$DESKTOP_EXE" ]; then
   if [ ! -f "$DESKTOP_EXE" ]; then
     echo "✗ DESKTOP_EXE 不存在: $DESKTOP_EXE" >&2
@@ -106,6 +107,15 @@ if [ -n "$GNB_DIR" ]; then
     exit 1
   fi
   GNB_DIR=$(cd "$GNB_DIR" && pwd)
+fi
+if [ -n "$UTC_DIR" ]; then
+  if [ ! -f "$UTC_DIR/utcd.exe" ]; then
+    echo "✗ UTC_DIR 缺少 utcd.exe: $UTC_DIR" >&2
+    exit 1
+  fi
+  UTC_DIR=$(cd "$UTC_DIR" && pwd)
+elif [ -f "$ROOT/../mynet_utc/bin/windows/utcd.exe" ]; then
+  UTC_DIR=$(cd "$ROOT/../mynet_utc/bin/windows" && pwd)
 fi
 
 OUT_DIR="$ROOT/dist"
@@ -133,6 +143,9 @@ if [ -n "$DESKTOP_EXE" ]; then
 fi
 if [ -n "$GNB_DIR" ]; then
   set -- "$@" -DGNB_DIR="$GNB_DIR"
+fi
+if [ -n "$UTC_DIR" ]; then
+  set -- "$@" -DUTC_DIR="$UTC_DIR"
 fi
 LC_ALL="${LC_ALL:-en_US.UTF-8}" LANG="${LANG:-en_US.UTF-8}" makensis "$@" "$NSI"
 

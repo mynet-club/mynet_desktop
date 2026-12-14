@@ -189,6 +189,10 @@ release_windows() {
   _a="${1:-amd64}"
   build_agent_for windows "$_a"
   _gnb=$(build_gnb_for windows "$_a")
+  _utc_dir="${UTC_DIR:-}"
+  if [ -z "$_utc_dir" ] && [ -f "$ROOT/../mynet_utc/bin/windows/utcd.exe" ]; then
+    _utc_dir="$ROOT/../mynet_utc/bin/windows"
+  fi
   _slim="$WORK_TMP/mynetd_slim_windows_${_a}.exe"
   _stage="$AGENT_DIR/dist/mynet_agent_windows_${_a}_${VERSION}"
 
@@ -201,12 +205,12 @@ release_windows() {
     else
       (cd "$ROOT/app/src-tauri" && cargo xwin build --release --target x86_64-pc-windows-msvc)
     fi
-    (cd "$ROOT" && make pack-windows-all VERSION="$VERSION" GNB_DIR="$_gnb" MYNETD_SLIM="$_slim")
+    (cd "$ROOT" && make pack-windows-all VERSION="$VERSION" GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" MYNETD_SLIM="$_slim")
   else
     echo "▸ [3/4] 打包 Windows（Agent + Lite，已跳过 Desktop）"
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet_lite sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
-    (cd "$ROOT" && GNB_DIR="$_gnb" sh nsis/build-nsis.sh "$_stage" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" sh nsis/build-nsis.sh "$_stage" "$VERSION")
   fi
 }
 
@@ -214,11 +218,18 @@ release_darwin() {
   _a="${1:-arm64}"
   build_agent_for darwin "$_a"
   _gnb=$(build_gnb_for darwin "$_a")
+  _utc_dir="${UTC_DIR:-}"
+  if [ -z "$_utc_dir" ] && [ -f "$ROOT/../mynet_utc/bin/macos/utcd" ]; then
+    _utc_dir="$WORK_TMP/utc_darwin_${_a}"
+    mkdir -p "$_utc_dir"
+    cp "$ROOT/../mynet_utc/bin/macos/utcd" "$_utc_dir/utcd"
+  fi
   _slim="$WORK_TMP/mynetd_slim_darwin_${_a}"
   _stage="$AGENT_DIR/dist/mynet_agent_darwin_${_a}_${VERSION}"
 
   sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_stage"
   sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_gnb"
+  [ -n "$_utc_dir" ] && sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_utc_dir"
   sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_slim"
 
   _can_pkg=0
@@ -232,11 +243,11 @@ release_darwin() {
 
   echo "▸ [3/4] 打包 macOS (${_a})"
   if [ "$_can_pkg" -eq 1 ] && [ "$SKIP_DESKTOP" -eq 0 ]; then
-    (cd "$ROOT" && make pack-darwin-all ARCH="$_a" VERSION="$VERSION" GNB_DIR="$_gnb" MYNETD_SLIM="$_slim")
+    (cd "$ROOT" && make pack-darwin-all ARCH="$_a" VERSION="$VERSION" GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" MYNETD_SLIM="$_slim")
   elif [ "$_can_pkg" -eq 1 ]; then
     (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet_lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
-    (cd "$ROOT" && GNB_DIR="$_gnb" sh macos/build-pkg.sh "$_stage" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" sh macos/build-pkg.sh "$_stage" "$VERSION")
   else
     (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet_lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")

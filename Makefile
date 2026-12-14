@@ -142,8 +142,8 @@ pack-windows-all:
 	DESKTOP_EXE="app/src-tauri/target/x86_64-pc-windows-msvc/release/mynet-desktop.exe"; \
 	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_agent MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
 	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
-	GNB_DIR="$(GNB_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"; \
-	DESKTOP_EXE="$$DESKTOP_EXE" GNB_DIR="$(GNB_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"
+	GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"; \
+	DESKTOP_EXE="$$DESKTOP_EXE" GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"
 
 pack-darwin-all:
 	@set -eu; \
@@ -153,8 +153,8 @@ pack-darwin-all:
 	DESKTOP_APP="app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"; \
 	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_agent MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" darwin "$$ARCH" "$$VER"; \
 	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" darwin "$$ARCH" "$$VER"; \
-	GNB_DIR="$(GNB_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"; \
-	DESKTOP_APP="$$DESKTOP_APP" GNB_DIR="$(GNB_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"
+	GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"; \
+	DESKTOP_APP="$$DESKTOP_APP" GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"
 
 pack-linux-all:
 	@set -eu; \
