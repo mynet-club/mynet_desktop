@@ -2,7 +2,7 @@
 # publish-macos-beta.sh — 本地一键构建、签名、创建 GitHub Draft prerelease 并触发 beta.yml 发布
 #
 # 用法：
-#   sh scripts/publish-macos-beta.sh [--version v0.5.0-rc.5] [--arch arm64] [--skip-gui] [--skip-build]
+#   sh scripts/publish-macos-beta.sh --version vX.Y.Z-rc.N [--arch arm64] [--skip-gui] [--skip-build]
 #
 # 依赖环境变量（可选）：
 #   MYNET_SIGN_KEY  Ed25519 签名私钥路径（默认 /opt/secrets/mynet-release-signing/ed25519.key）
@@ -13,7 +13,7 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 DIST_DIR="$ROOT/dist"
 
-VERSION="v0.5.0-rc.5"
+VERSION=""
 ARCH="arm64"
 SKIP_GUI=0
 SKIP_BUILD=0
@@ -31,6 +31,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ -z "$VERSION" ]; then
+  echo "✗ 必须显式指定 --version vX.Y.Z-rc.N（禁止隐式默认版本号）" >&2
+  exit 2
+fi
+
 case "$VERSION" in
   v*-rc.*) ;;
   *)
@@ -39,7 +44,8 @@ case "$VERSION" in
     ;;
 esac
 
-for _cmd in gh jq shasum; do
+[ "$ARCH" = arm64 ] || { echo "beta.yml supports arm64 only" >&2; exit 2; }
+for _cmd in gh jq shasum python3; do
   if ! command -v "$_cmd" >/dev/null 2>&1; then
     echo "✗ 缺少必要命令: $_cmd" >&2
     exit 1
@@ -90,6 +96,13 @@ fi
 STAGE_DIR=$(mktemp -d)
 trap 'rm -rf "$STAGE_DIR"' EXIT INT TERM
 
+APP="$ROOT/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
+sh "$SCRIPT_DIR/verify-release-versions.sh" --version "$VERSION" --app "$APP" --repo-root "$ROOT"
+UPDATE="updater-$F_DESKTOP_PKG.app.tar.gz"
+python3 "$SCRIPT_DIR/release_contract.py" package "$APP" "$STAGE_DIR/$UPDATE"
+sh "$SCRIPT_DIR/sign-release.sh" tauri-sign "$STAGE_DIR/$UPDATE"
+test -s "$STAGE_DIR/$UPDATE.sig"
+
 echo "▸ [2/4] 整理本次发布清单（4 个产物 + signatures.txt + checksums.txt）"
 : > "$STAGE_DIR/signatures.txt"
 for _f in "$F_AGENT" "$F_LITE_TAR" "$F_LITE_PKG" "$F_DESKTOP_PKG"; do
@@ -109,7 +122,7 @@ done
     "$F_LITE_TAR" \
     "$F_LITE_PKG" \
     "$F_DESKTOP_PKG" \
-    signatures.txt > checksums.txt
+    "$UPDATE" "$UPDATE.sig" signatures.txt > checksums.txt
 )
 
 DIGEST=$(shasum -a 256 "$STAGE_DIR/checksums.txt" | awk '{print $1}')
@@ -133,6 +146,7 @@ gh release create "$VERSION" \
   "$STAGE_DIR/$F_LITE_PKG" \
   "$STAGE_DIR/$F_DESKTOP_PKG" \
   "$STAGE_DIR/signatures.txt" \
+  "$STAGE_DIR/$UPDATE" "$STAGE_DIR/$UPDATE.sig" \
   "$STAGE_DIR/checksums.txt"
 
 RELEASE_ID=$(gh api "repos/${GH_REPO}/releases" --jq \

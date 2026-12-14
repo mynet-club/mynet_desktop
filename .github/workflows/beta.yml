@@ -24,12 +24,18 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.22"
+      - uses: actions/checkout@v4
+        with:
+          path: desktop
       - name: Checkout mynet_agent (verifier CLI)
         uses: actions/checkout@v4
         with:
           repository: mynet-club/mynet_agent
           path: mynet_agent
       - name: Verify draft, unpacked variants, and Ed25519 signatures
+        env:
+          # Base64 of the trusted ed25519.pub file, never supplied by the draft.
+          PUB_B64: ${{ vars.MYNET_SIGN_PUB_B64 }}
         run: |
           set -euo pipefail
           [[ $ID =~ ^[0-9]+$ && $DIGEST =~ ^[a-f0-9]{64}$ ]]
@@ -38,18 +44,27 @@ jobs:
           version=$(jq -r .tag_name draft.json)
           [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          for f in checksums.txt signatures.txt mynet_{agent,lite}_darwin_arm64_$version.tar.gz mynet_{lite,desktop}_darwin_arm64_$version.pkg; do
+          test -n "$PUB_B64"
+          printf '%s' "$PUB_B64" | base64 -d > ed25519.pub
+          update="updater-mynet_desktop_darwin_arm64_$version.pkg.app.tar.gz"
+          jq -e '.assets | length == 8' draft.json
+          for f in "$update" "$update.sig" checksums.txt signatures.txt mynet_{agent,lite}_darwin_arm64_$version.tar.gz mynet_{lite,desktop}_darwin_arm64_$version.pkg; do
             asset=$(jq -er --arg f "$f" '.assets[]|select(.name==$f)|.id' draft.json)
             gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$f"
           done
           echo "$DIGEST  checksums.txt" | sha256sum -c -
+          mkdir -p stage/updater
+          for f in "$update" "$update.sig"; do
+            awk -v f="$f" '$2==f {print $1 "  " f}' checksums.txt | sha256sum -c -
+            mv "$f" "stage/updater/${f#updater-}"
+          done
           (cd mynet_agent && go build -o ../mynet_verifier ./cmd/mynet)
           for f in *.pkg *.tar.gz signatures.txt; do
             awk -v f="$f" '$2==f {print $1 "  " f}' checksums.txt | sha256sum -c -
             if [[ $f != signatures.txt ]]; then
               product=${f%%_darwin_*}
               sig=$(awk -v f="$f" '$2==f {print $1; n++} END{if (n!=1) exit 1}' signatures.txt)
-              ./mynet_verifier release-sign verify-artifact \
+              ./mynet_verifier release-sign verify-artifact --pub ed25519.pub \
                 --product "$product" --version "$version" \
                 --platform darwin --arch arm64 --file "$f" --sig "$sig"
             fi
@@ -75,29 +90,21 @@ jobs:
           }
           check_tar_variant "mynet_lite_darwin_arm64_${version}.tar.gz" 1
           check_tar_variant "mynet_agent_darwin_arm64_${version}.tar.gz" 0
-          rm -f mynet_verifier
+          mv *.tar.gz *.pkg signatures.txt stage/
       - name: Publish verified files to beta only
         env:
           CTL_TOKEN: ${{ secrets.CTL_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
           test -n "$CTL_TOKEN"
-          ctl=https://ctl.mynet.club
-          for f in *.tar.gz mynet_lite*.pkg mynet_desktop*.pkg; do
-            product=${f%%_darwin_*}
-            sig=$(awk -v f="$f" '$2==f{print $1}' signatures.txt)
-            curl -fsS "$ctl/d/$product/manifest.json?channel=beta" > manifest.json
-            old=$(jq -r --arg v "$VERSION" --arg f "$f" '.versions[$v].checksums[$f] // empty' manifest.json)
-            if [[ -n $old ]]; then
-              [[ $old == "$(sha256sum "$f" | cut -d' ' -f1)" ]]
-              jq -e --arg v "$VERSION" '.versions[$v].channel=="beta"' manifest.json
-              continue
-            fi
-            echo "Publishing $f"
-            curl --fail-with-body -sS -o response.json "$ctl/api/v2/releases" \
-              -H "Authorization: Bearer $CTL_TOKEN" -F "product=$product" -F "version=$VERSION" \
-              -F platform=darwin -F arch=arm64 -F channel=beta -F is_stable=0 \
-              -F rollout_percent=100 -F "signature=$sig" -F "file=@$f"
-          done
+          sh desktop/scripts/publish-ctl-release.sh --stage "$PWD/stage" --version "$VERSION" \
+            --channel beta --is-stable 0 --ctl-url https://ctl.mynet.club \
+            --pub "$PWD/ed25519.pub" --verifier "$PWD/mynet_verifier" \
+            --confirmed-manifest "$PWD/confirmed.tsv"
+          test "$(wc -l < confirmed.tsv)" -eq 4
+          # Refuse to publish a draft whose asset identities changed during verification.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$ID" > current.json
+          jq -e --slurpfile d draft.json '.draft and .prerelease and .tag_name == $d[0].tag_name and
+            (.assets | map([.id,.name,.digest]) | sort) == ($d[0].assets | map([.id,.name,.digest]) | sort)' current.json
       - name: Publish GitHub prerelease
         run: gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url

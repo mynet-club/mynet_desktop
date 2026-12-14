@@ -1,0 +1,271 @@
+#!/bin/sh
+# publish-ctl-release.sh — 两阶段 CTL 发布决策、验签、预检与幂等回读上传脚本 (D01–D04, D06)
+set -eu
+
+STAGE=""
+VER=""
+CHANNEL=""
+IS_STABLE=""
+CTL_URL=""
+CTL_TOKEN="${CTL_TOKEN:-}"
+SKIP_EXISTING="false"
+PUB_KEY=""
+VERIFIER=""
+MAX_RETRIES=3
+RETRY_DELAY=2
+MAX_TIME=300
+CONFIRMED_MANIFEST=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --stage)              STAGE="$2"; shift 2 ;;
+    --version)            VER="$2"; shift 2 ;;
+    --channel)            CHANNEL="$2"; shift 2 ;;
+    --is-stable)          IS_STABLE="$2"; shift 2 ;;
+    --ctl-url)            CTL_URL="$2"; shift 2 ;;
+    --ctl-token)          CTL_TOKEN="$2"; shift 2 ;;
+    --skip-existing)      SKIP_EXISTING="$2"; shift 2 ;;
+    --pub)                PUB_KEY="$2"; shift 2 ;;
+    --verifier)           VERIFIER="$2"; shift 2 ;;
+    --max-retries)        MAX_RETRIES="$2"; shift 2 ;;
+    --retry-delay)        RETRY_DELAY="$2"; shift 2 ;;
+    --max-time)           MAX_TIME="$2"; shift 2 ;;
+    --confirmed-manifest) CONFIRMED_MANIFEST="$2"; shift 2 ;;
+    *) echo "✗ 未知参数: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [ -z "$STAGE" ] || [ -z "$VER" ] || [ -z "$CHANNEL" ] || [ -z "$IS_STABLE" ] || [ -z "$CTL_URL" ] || [ -z "$CTL_TOKEN" ]; then
+  echo "✗ 缺少必要参数 (--stage/--version/--channel/--is-stable/--ctl-url/--ctl-token)" >&2
+  exit 2
+fi
+
+if [ ! -d "$STAGE" ] || [ ! -f "$STAGE/signatures.txt" ]; then
+  echo "✗ 缺少阶段目录或 signatures.txt: $STAGE" >&2
+  exit 1
+fi
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+CONTRACT="$(dirname "$0")/release_contract.py"
+[ -x "$VERIFIER" ] || { echo "Missing verifier" >&2; exit 1; }
+load_updater() {
+  updater=""
+  updater_sig=""
+  case "$1" in
+    mynet_desktop_darwin_*.pkg) updater="$STAGE/updater/$1.app.tar.gz" ;;
+    mynet_desktop_windows_*.exe) updater="$STAGE/updater/$1.zip" ;;
+    mynet_desktop_*) exit 1 ;;
+    *) return 0 ;;
+  esac
+  [ -s "$updater" ] && [ -s "$updater.sig" ] || { echo "Missing signed updater: $1" >&2; exit 1; }
+  updater_sig=$(cat "$updater.sig")
+  case "$updater_sig" in ""|v1:*|*[!A-Za-z0-9+/=]*) exit 1 ;; esac
+}
+WORK_DIR=$(mktemp -d)
+trap 'rm -rf "$WORK_DIR"' EXIT INT TERM
+
+# 查询远端清单状态：
+#   输出格式: "<state>\t<remote_sha>\t<remote_channel>"
+#   state ∈ { PRESENT, ABSENT }
+#   网络错误、超时、非 200/404、非法 JSON、渠道不匹配均直接返回非零退出码！
+query_remote_artifact() {
+  _prod="$1"
+  _file="$2"
+  _body="$WORK_DIR/manifest_${_prod}.json"
+  _meta="$WORK_DIR/manifest_${_prod}.meta"
+
+  if ! curl --http1.1 --connect-timeout 30 --max-time "$MAX_TIME" -sS \
+    -o "$_body" -w '%{http_code}' \
+    "$CTL_URL/d/${_prod}/manifest.json?channel=${CHANNEL}" > "$_meta"; then
+    echo "✗ 查询 CTL 清单失败（网络/超时）: product=${_prod} channel=${CHANNEL}" >&2
+    return 1
+  fi
+
+  _code=$(cat "$_meta")
+  python3 "$CONTRACT" query "$_body" "$_code" "$_prod" "$VER" "$_file" "$CHANNEL" "$sig" "$updater" "$updater_sig" || return 1
+}
+
+PLAN_FILE="$WORK_DIR/upload_plan.tsv"
+: > "$PLAN_FILE"
+ARTIFACT_COUNT=0
+
+# ── 阶段 1：全部产物本地校验 + 验签 + 远端预检（零上传） ──
+for f in "$STAGE"/mynet_*; do
+  [ -f "$f" ] || continue
+  b=$(basename "$f")
+  case "$b" in
+    mynet_agent_*)   prod=mynet_agent ;;
+    mynet_lite_*)    prod=mynet_lite ;;
+    mynet_desktop_*) prod=mynet_desktop ;;
+    *) echo "✗ 未知产物前缀: $b" >&2; exit 1 ;;
+  esac
+
+  ARTIFACT_COUNT=$((ARTIFACT_COUNT + 1))
+
+  rest=${b#"${prod}_"}
+  case "$b" in
+    *.tar.gz) rest=${rest%.tar.gz} ;;
+    *)        rest=${rest%.*} ;;
+  esac
+  plat=${rest%%_*}
+  tail=${rest#*_}
+  arch=${tail%%_*}
+
+  sig=$(awk -v f="$b" '$2 == f { print $1; n++ } END { if (n != 1) exit 1 }' "$STAGE/signatures.txt") || {
+    echo "✗ signatures.txt 中未找到唯一签名: $b" >&2
+    exit 1
+  }
+
+  # 若传入 verifier，则在任何上传前强制用 --pub 验签 (D06)
+  if [ -n "$VERIFIER" ]; then
+    if [ -z "$PUB_KEY" ] || [ ! -f "$PUB_KEY" ]; then
+      echo "✗ 缺少验签公钥文件 (--pub): ${PUB_KEY:-<empty>}" >&2
+      exit 1
+    fi
+    "$VERIFIER" release-sign verify-artifact \
+      --pub "$PUB_KEY" \
+      --product "$prod" --version "$VER" \
+      --platform "$plat" --arch "$arch" --file "$f" --sig "$sig" || {
+      echo "✗ Ed25519 验签失败，中止发布: $b" >&2
+      exit 1
+    }
+  fi
+
+  load_updater "$b"
+  local_sha=$(sha256_of "$f")
+  _qres=$(query_remote_artifact "$prod" "$b") || exit 1
+  _state=$(printf '%s' "$_qres" | awk -F '\t' '{print $1}')
+  _rsha=$(printf '%s' "$_qres" | awk -F '\t' '{print $2}')
+  _rch=$(printf '%s' "$_qres" | awk -F '\t' '{print $3}')
+
+  if [ "$_state" = "PRESENT" ]; then
+    if [ "$_rsha" != "$local_sha" ]; then
+      echo "✗ CTL 已存在 $b 但 SHA256 不一致（远端=$_rsha 本地=${local_sha}）；禁止 skip_existing 覆盖" >&2
+      exit 1
+    fi
+    action="SKIP"
+  else
+    action="UPLOAD"
+  fi
+
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$action" "$b" "$prod" "$plat" "$arch" "$local_sha" "$sig" "$_rch" >> "$PLAN_FILE"
+done
+
+if [ "$ARTIFACT_COUNT" -eq 0 ]; then
+  echo "✗ 阶段目录中未找到任何 mynet_* 产物: $STAGE" >&2
+  exit 1
+fi
+
+echo "✓ 预检完成（共 ${ARTIFACT_COUNT} 件产物，零冲突，开始执行上传计划）"
+
+# ── 阶段 2：仅当全部预检无冲突后才开始上传 + 幂等回读确认 ──
+CONFIRMED_TMP="$WORK_DIR/confirmed.tsv"
+: > "$CONFIRMED_TMP"
+
+while IFS="$(printf '\t')" read -r action b prod plat arch local_sha sig rch; do
+  f="$STAGE/$b"
+  load_updater "$b"
+  set --
+  if [ -n "$updater" ]; then
+    set -- -F "tauri_updater_file=@$updater" -F "tauri_updater_signature=$updater_sig"
+  fi
+  if [ "$action" = "SKIP" ]; then
+    echo "SKIP: $b 已在 CTL (channel=$rch) 且 SHA256 一致 (skip_existing=$SKIP_EXISTING)"
+    printf '%s\t%s\t%s\t%s\n' "$b" "$local_sha" "$sig" "$rch" >> "$CONFIRMED_TMP"
+    continue
+  fi
+
+  attempt=1
+  uploaded=0
+  while [ "$attempt" -le "$MAX_RETRIES" ]; do
+    echo "→ Publishing $b (attempt=$attempt/$MAX_RETRIES product=$prod platform=$plat arch=$arch channel=$CHANNEL is_stable=$IS_STABLE)"
+    _resp="$WORK_DIR/post_resp.json"
+    _code_file="$WORK_DIR/post_code.txt"
+    _post_ok=0
+    if curl --http1.1 --connect-timeout 30 --max-time "$MAX_TIME" -sS \
+      -o "$_resp" -w '%{http_code}' \
+      "$CTL_URL/api/v2/releases" \
+      -H "Authorization: Bearer $CTL_TOKEN" \
+      -F "product=$prod" \
+      -F "version=$VER" \
+      -F "platform=$plat" \
+      -F "arch=$arch" \
+      -F "channel=$CHANNEL" \
+      -F "is_stable=$IS_STABLE" \
+      -F "rollout_percent=100" \
+      -F "signature=$sig" \
+      -F "file=@$f" "$@" > "$_code_file"; then
+      _pcode=$(cat "$_code_file")
+      case "$_pcode" in
+        2*) _post_ok=1 ;;
+        *)  _post_ok=0 ;;
+      esac
+    else
+      _pcode="ERR"
+      _post_ok=0
+    fi
+
+    if [ "$_post_ok" -eq 1 ]; then
+      # 上传返回 2xx 后仍执行回读复核
+      _v_res=$(query_remote_artifact "$prod" "$b") || {
+        echo "✗ 上传后回读 CTL 清单失败（状态未知），停止重试: $b" >&2
+        exit 1
+      }
+      _v_state=$(printf '%s' "$_v_res" | awk -F '\t' '{print $1}')
+      _v_sha=$(printf '%s' "$_v_res" | awk -F '\t' '{print $2}')
+      if [ "$_v_state" = "PRESENT" ] && [ "$_v_sha" = "$local_sha" ]; then
+        echo "✓ 已上传并回读确认: $b (sha256=$local_sha)"
+        uploaded=1
+        break
+      fi
+      echo "✗ 上传后回读校验不一致: $b (state=$_v_state remote_sha=$_v_sha local_sha=$local_sha)" >&2
+      exit 1
+    fi
+
+    # POST 失败（响应丢失、超时、409 冲突或 5xx）：先回读远端状态再决定
+    echo "⚠ POST 异常 (status=$_pcode)，回读远端清单确认状态: $b" >&2
+    _rb_res=$(query_remote_artifact "$prod" "$b") || {
+      echo "✗ 回读远端状态失败（状态未知），停止重试以防重复副作用: $b" >&2
+      exit 1
+    }
+    _rb_state=$(printf '%s' "$_rb_res" | awk -F '\t' '{print $1}')
+    _rb_sha=$(printf '%s' "$_rb_res" | awk -F '\t' '{print $2}')
+
+    if [ "$_rb_state" = "PRESENT" ]; then
+      if [ "$_rb_sha" = "$local_sha" ]; then
+        echo "✓ 幂等恢复成功：$b 已在远端登记且 SHA256 一致"
+        uploaded=1
+        break
+      fi
+      echo "✗ 远端存在同名产物但 SHA256 冲突（远端=$_rb_sha 本地=${local_sha}），停止发布" >&2
+      exit 1
+    fi
+
+    # 明确未登记：允许在有界次数内重试
+    if [ "$attempt" -lt "$MAX_RETRIES" ]; then
+      sleep "$RETRY_DELAY"
+    fi
+    attempt=$((attempt + 1))
+  done
+
+  if [ "$uploaded" -ne 1 ]; then
+    echo "✗ 上传失败且超过最大重试次数 ($MAX_RETRIES): $b" >&2
+    exit 1
+  fi
+
+  printf '%s\t%s\t%s\t%s\n' "$b" "$local_sha" "$sig" "$CHANNEL" >> "$CONFIRMED_TMP"
+done < "$PLAN_FILE"
+
+if [ -n "$CONFIRMED_MANIFEST" ]; then
+  cp "$CONFIRMED_TMP" "$CONFIRMED_MANIFEST"
+fi
+
+echo "✓ CTL 发布与回读确认全部完成（共 ${ARTIFACT_COUNT} 件）"

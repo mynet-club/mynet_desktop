@@ -507,11 +507,41 @@ lint_installer_sources() {
   fi
 }
 
+lint_release_workflow() {
+  echo "▸ lint · release.yml 发布一致性（D01–D06 辅助静态检查）"
+  _wf="$ROOT/.github/workflows/release.yml"
+  [ -f "$_wf" ] || { bad "缺 .github/workflows/release.yml"; return; }
+  if grep -q 'publish-ctl-release.sh' "$_wf" && grep -q 'verify-release-versions.sh' "$_wf"; then
+    ok "release.yml 委托可测试脚本执行版本校验与 CTL 发布"
+  else
+    bad "release.yml 未委托 verify-release-versions.sh / publish-ctl-release.sh"
+  fi
+  if grep -q -- '--clobber' "$_wf"; then
+    bad "release.yml 仍包含 --clobber 覆盖风险"
+  else
+    ok "release.yml 已禁用 GitHub Release --clobber"
+  fi
+  if grep -q -- '--pub ' "$_wf" && grep -q -- '--pub ' "$ROOT/scripts/publish-ctl-release.sh"; then
+    ok "verify-artifact 显式传递 --pub 公钥参数"
+  else
+    bad "verify-artifact 漏传 --pub 参数"
+  fi
+}
+
+test_release_publish() {
+  echo "▸ test · CTL 发布一致性与验签离线行为测试（D01–D06）"
+  if sh "$ROOT/scripts/test-release-publish.sh" && LC_ALL=C sh "$ROOT/scripts/test-release-publish.sh"; then
+    ok "D01–D06 离线发布行为测试全部通过"
+  else
+    bad "D01–D06 离线发布行为测试存在失败项"
+  fi
+}
+
 # ── 调度 ─────────────────────────────────────────────────────
 case "$MODE" in
-  lint) lint_shell; lint_linux; lint_macos; lint_nsis; lint_installers; lint_installer_sources ;;
-  test) test_install; test_installer_sources; test_installer_build_rejects ;;
-  all)  lint_shell; lint_linux; lint_macos; lint_nsis; lint_installers; lint_installer_sources; test_install; test_installer_sources; test_installer_build_rejects ;;
+  lint) lint_shell; lint_linux; lint_macos; lint_nsis; lint_installers; lint_installer_sources; lint_release_workflow ;;
+  test) test_install; test_installer_sources; test_installer_build_rejects; test_release_publish ;;
+  all)  lint_shell; lint_linux; lint_macos; lint_nsis; lint_installers; lint_installer_sources; lint_release_workflow; test_install; test_installer_sources; test_installer_build_rejects; test_release_publish ;;
   *)    echo "用法：sh scripts/check.sh [lint|test|all]"; exit 2 ;;
 esac
 

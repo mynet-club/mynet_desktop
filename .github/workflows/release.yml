@@ -84,28 +84,33 @@ jobs:
     steps:
       - name: Resolve release parameters
         id: r
+        env:
+          VER: ${{ inputs.version }}
+          TARGETS: ${{ inputs.targets }}
+          CH_IN: ${{ inputs.channel }}
+          AGENT_REF: ${{ inputs.agent_ref }}
+          GUI_REF: ${{ inputs.gui_ref }}
+          GNB_REF: ${{ inputs.gnb_ref }}
         run: |
           set -euo pipefail
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            VER="${{ inputs.version }}"
-            TARGETS="${{ inputs.targets }}"
-            CH_IN="${{ inputs.channel }}"
-            AGENT_REF="${{ inputs.agent_ref }}"
-            GUI_REF="${{ inputs.gui_ref }}"
-            GNB_REF="${{ inputs.gnb_ref }}"
-          else
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]; then
             VER="${GITHUB_REF_NAME}"
             TARGETS="all"
             CH_IN="auto"
             AGENT_REF="main"
             GUI_REF="main"
-            GNB_REF="main"
+            GNB_REF=""
           fi
 
-          case "$VER" in
-            v*) ;;
-            *) echo "✗ 版本号必须以 v 开头: $VER" >&2; exit 1 ;;
-          esac
+          # 未显式指定 gnb_ref 时，优先从 release-lock.json 读取锁定值（避免默认抓 main 漂移）
+          if [ -z "$GNB_REF" ] && [ -f "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json" ]; then
+            GNB_REF=$(jq -r '.gnb.ref // .gnb.commit // empty' "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json" || true)
+          fi
+
+          [[ "$VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || exit 1
+          for ref in "$AGENT_REF" "$GUI_REF" "$GNB_REF"; do
+            [[ "$ref" != *$'\n'* && "$ref" != *$'\r'* ]] || exit 1
+          done
 
           IS_PRERELEASE=0
           case "$VER" in
@@ -190,6 +195,18 @@ jobs:
           chmod +x "$DST/Contents/MacOS/"*
           ls -la "$DST/Contents/MacOS/"
 
+      - name: Verify release version consistency (D05)
+        run: |
+          set -euo pipefail
+          APP_ARG=""
+          if [ "${{ steps.r.outputs.build_darwin }}" = "true" ]; then
+            APP_ARG="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
+          fi
+          sh "$GITHUB_WORKSPACE/mynet_desktop/scripts/verify-release-versions.sh" \
+            --version "${{ steps.r.outputs.version }}" \
+            --repo-root "$GITHUB_WORKSPACE/mynet_desktop" \
+            ${APP_ARG:+--app "$APP_ARG"}
+
       - name: Build mynet_gui (.env.embed)
         working-directory: mynet_gui
         run: |
@@ -209,11 +226,12 @@ jobs:
         run: |
           set -euo pipefail
           test -f "$MYNET_SIGN_KEY" || { echo "✗ 缺少签名私钥: $MYNET_SIGN_KEY" >&2; exit 1; }
-          sh scripts/release.sh --target "$TARGETS" --version "$VER" --skip-gui
+          GNB_LOCK_STRICT=1 sh scripts/release.sh --target "$TARGETS" --version "$VER" --skip-gui
 
       - name: Stage versioned artifacts & verify Ed25519 signatures
         env:
           VER: ${{ steps.r.outputs.version }}
+          TARGETS: ${{ steps.r.outputs.targets }}
         run: |
           set -euo pipefail
           STAGE="$GITHUB_WORKSPACE/stage"
@@ -235,6 +253,13 @@ jobs:
             found=$((found + 1))
           done
           test "$found" -gt 0 || { echo "✗ 未产出任何 ${VER} 产物" >&2; exit 1; }
+
+          # D05: 按目标平台逐件核对预期产物完整性
+          sh "$GITHUB_WORKSPACE/mynet_desktop/scripts/verify-release-versions.sh" \
+            --version "$VER" \
+            --repo-root "$GITHUB_WORKSPACE/mynet_desktop" \
+            --stage "$STAGE" \
+            --targets "$TARGETS"
 
           (cd mynet_agent && go build -o "$STAGE/.mynet_verifier" ./cmd/mynet)
           : > "$STAGE/signatures.txt"
@@ -264,6 +289,19 @@ jobs:
           done
           rm -f "$STAGE/.mynet_verifier"
 
+          for file in "$STAGE"/mynet_desktop_*; do
+            [ -f "$file" ] || continue
+            case "$file" in
+              *.pkg) src="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
+                     out="$STAGE/updater/$(basename "$file").app.tar.gz" ;;
+              *.exe) src="$file"; out="$STAGE/updater/$(basename "$file").zip" ;;
+              *) exit 1 ;;
+            esac
+            python3 mynet_desktop/scripts/release_contract.py package "$src" "$out"
+            rm -f "$out.sig"
+            sh mynet_desktop/scripts/sign-release.sh tauri-sign "$out"
+            test -s "$out.sig"
+          done
           (cd "$STAGE" && sha256sum mynet_* signatures.txt > checksums.txt)
           ls -lh "$STAGE"
           cat "$STAGE/checksums.txt"
@@ -278,55 +316,18 @@ jobs:
           set -euo pipefail
           test -n "$CTL_TOKEN" || { echo "✗ 缺少 secrets.CTL_RELEASE_TOKEN" >&2; exit 1; }
           STAGE="$GITHUB_WORKSPACE/stage"
-          for f in "$STAGE"/mynet_*; do
-            b=$(basename "$f")
-            case "$b" in
-              mynet_agent_*)   prod=mynet_agent ;;
-              mynet_lite_*)    prod=mynet_lite ;;
-              mynet_desktop_*) prod=mynet_desktop ;;
-              *) continue ;;
-            esac
-            rest=${b#"${prod}_"}
-            case "$b" in
-              *.tar.gz) rest=${rest%.tar.gz} ;;
-              *)        rest=${rest%.*} ;;
-            esac
-            plat=${rest%%_*}
-            tail=${rest#*_}
-            arch=${tail%%_*}
-            sig=$(awk -v f="$b" '$2==f {print $1}' "$STAGE/signatures.txt")
-            local_sha=$(sha256sum "$f" | awk '{print $1}')
-
-            curl --http1.1 --retry 3 --retry-delay 3 -fsS "$CTL_URL/d/$prod/manifest.json?channel=$CHANNEL" > /tmp/ctl_manifest.json || echo '{}' > /tmp/ctl_manifest.json
-            old=$(jq -r --arg v "$VER" --arg f "$b" '.versions[$v].checksums[$f] // empty' /tmp/ctl_manifest.json)
-            SKIP_EXISTING="${{ inputs.skip_existing || false }}"
-            if [ -n "$old" ]; then
-              if [ "$old" != "$local_sha" ]; then
-                if [ "$SKIP_EXISTING" = "true" ]; then
-                  echo "SKIP (existing, skip_existing=true): $b 已在 CTL ($CHANNEL)"
-                  continue
-                fi
-                echo "✗ CTL 已存在 $b 但 SHA256 不一致（远端=$old 本地=$local_sha）" >&2
-                exit 1
-              fi
-              echo "SKIP: $b 已在 CTL ($CHANNEL) 且 SHA256 一致"
-              continue
-            fi
-
-            echo "→ Publishing $b (product=$prod platform=$plat arch=$arch channel=$CHANNEL is_stable=$IS_STABLE)"
-            curl --http1.1 --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 300 --fail-with-body -sS -o /tmp/ctl_resp.json "$CTL_URL/api/v2/releases" \
-              -H "Authorization: Bearer $CTL_TOKEN" \
-              -F "product=$prod" \
-              -F "version=$VER" \
-              -F "platform=$plat" \
-              -F "arch=$arch" \
-              -F "channel=$CHANNEL" \
-              -F "is_stable=$IS_STABLE" \
-              -F "rollout_percent=100" \
-              -F "signature=$sig" \
-              -F "file=@$f"
-            echo ""
-          done
+          (cd mynet_agent && go build -o "$STAGE/.mynet_verifier" ./cmd/mynet)
+          sh "$GITHUB_WORKSPACE/mynet_desktop/scripts/publish-ctl-release.sh" \
+            --stage "$STAGE" \
+            --version "$VER" \
+            --channel "$CHANNEL" \
+            --is-stable "$IS_STABLE" \
+            --ctl-url "$CTL_URL" \
+            --skip-existing "${{ inputs.skip_existing || false }}" \
+            --pub "$MYNET_SIGN_PUB" \
+            --verifier "$STAGE/.mynet_verifier" \
+            --confirmed-manifest "$STAGE/ctl_confirmed.tsv"
+          rm -f "$STAGE/.mynet_verifier"
 
       - name: Publish GitHub Release
         env:
@@ -335,19 +336,33 @@ jobs:
         run: |
           set -euo pipefail
           STAGE="$GITHUB_WORKSPACE/stage"
+          test -s "$STAGE/ctl_confirmed.tsv" || { echo "✗ 缺少 CTL 已确认清单，禁止进入 GitHub Release 阶段" >&2; exit 1; }
           FLAGS=""
           if [ "$CHANNEL" = "beta" ]; then
             FLAGS="--prerelease --latest=false"
           else
             FLAGS="--latest"
           fi
-          if gh release view "$VER" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$VER" -R "$GITHUB_REPOSITORY" --clobber \
-              "$STAGE"/mynet_* "$STAGE/signatures.txt" "$STAGE/checksums.txt"
-          else
-            # shellcheck disable=SC2086
-            gh release create "$VER" -R "$GITHUB_REPOSITORY" $FLAGS \
-              --title "MyNet ${VER} (${CHANNEL})" \
-              --generate-notes \
-              "$STAGE"/mynet_* "$STAGE/signatures.txt" "$STAGE/checksums.txt"
+          CONTRACT="$GITHUB_WORKSPACE/mynet_desktop/scripts/release_contract.py"
+          assets=$(mktemp)
+          pending=$(mktemp)
+          trap 'rm -f "$assets" "$pending"' EXIT
+          echo '[]' > "$assets"
+          python3 "$CONTRACT" github "$STAGE" "$CHANNEL" "$assets" > "$pending"
+          if ! gh release view "$VER" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$VER" -R "$GITHUB_REPOSITORY" --title "MyNet ${VER} (${CHANNEL})" --generate-notes --draft
+          fi
+          refresh() {
+            release_id=$(gh release view "$VER" -R "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+            gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.assets' > "$assets"
+            python3 "$CONTRACT" github "$STAGE" "$CHANNEL" "$assets" > "$pending"
+          }
+          refresh
+          while IFS= read -r asset; do
+            gh release upload "$VER" -R "$GITHUB_REPOSITORY" "$asset"
+          done < "$pending"
+          refresh
+          test ! -s "$pending"
+          if [ "$(gh release view "$VER" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
+            gh release edit "$VER" -R "$GITHUB_REPOSITORY" --draft=false $FLAGS
           fi
