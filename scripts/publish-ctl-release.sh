@@ -123,20 +123,18 @@ for f in "$STAGE"/mynet_*; do
     exit 1
   }
 
-  # 若传入 verifier，则在任何上传前强制用 --pub 验签 (D06)
-  if [ -n "$VERIFIER" ]; then
-    if [ -z "$PUB_KEY" ] || [ ! -f "$PUB_KEY" ]; then
-      echo "✗ 缺少验签公钥文件 (--pub): ${PUB_KEY:-<empty>}" >&2
-      exit 1
-    fi
-    "$VERIFIER" release-sign verify-artifact \
-      --pub "$PUB_KEY" \
-      --product "$prod" --version "$VER" \
-      --platform "$plat" --arch "$arch" --file "$f" --sig "$sig" || {
-      echo "✗ Ed25519 验签失败，中止发布: $b" >&2
-      exit 1
-    }
+  # @embedded selects the client's pinned keyring. Never use a key from a draft.
+  if [ "$PUB_KEY" != "@embedded" ] && [ ! -s "$PUB_KEY" ]; then
+    echo "✗ 缺少验签公钥文件 (--pub): ${PUB_KEY:-<empty>}" >&2
+    exit 1
   fi
+  "$VERIFIER" release-sign verify-artifact \
+    --pub "$PUB_KEY" \
+    --product "$prod" --version "$VER" \
+    --platform "$plat" --arch "$arch" --file "$f" --sig "$sig" || {
+    echo "✗ Ed25519 验签失败，中止发布: $b" >&2
+    exit 1
+  }
 
   load_updater "$b"
   local_sha=$(sha256_of "$f")

@@ -187,7 +187,7 @@ while i < len(args):
     else:
         i += 1
 pub = kv.get("--pub", "")
-if not pub or not os.path.isfile(pub):
+if pub != "@embedded" and not os.path.isfile(pub):
     sys.stderr.write("missing --pub\n")
     sys.exit(1)
 with open(kv["--file"], "rb") as f:
@@ -244,6 +244,12 @@ if run_publish "$ST1" "$STATE1" "$LOG1" "normal" "true" "$PUB" "$CONF1" && [ "$(
   pass "D01b: 重跑同一批已确认产物零重复上传 (POST=0) 且清单一致"
 else
   fail "D01b: 重跑未跳过上传 (POST=$(count_posts "$LOG1"))"
+fi
+
+if run_publish "$ST1" "$STATE1" "$LOG1" normal true @embedded "$CONF1" && [ "$(count_posts "$LOG1")" -eq 0 ]; then
+  pass "D06: beta uses explicit embedded verifier keys on resume"
+else
+  fail "D06: embedded verifier key selection"
 fi
 
 # GitHub preflight uses exactly the CTL-confirmed set, including both metadata files.

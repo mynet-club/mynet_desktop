@@ -33,9 +33,6 @@ jobs:
           repository: mynet-club/mynet_agent
           path: mynet_agent
       - name: Verify draft, unpacked variants, and Ed25519 signatures
-        env:
-          # Base64 of the trusted ed25519.pub file, never supplied by the draft.
-          PUB_B64: ${{ vars.MYNET_SIGN_PUB_B64 }}
         run: |
           set -euo pipefail
           [[ $ID =~ ^[0-9]+$ && $DIGEST =~ ^[a-f0-9]{64}$ ]]
@@ -44,8 +41,6 @@ jobs:
           version=$(jq -r .tag_name draft.json)
           [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          test -n "$PUB_B64"
-          printf '%s' "$PUB_B64" | base64 -d > ed25519.pub
           update="updater-mynet_desktop_darwin_arm64_$version.pkg.app.tar.gz"
           jq -e '.assets | length == 8' draft.json
           for f in "$update" "$update.sig" checksums.txt signatures.txt mynet_{agent,lite}_darwin_arm64_$version.tar.gz mynet_{lite,desktop}_darwin_arm64_$version.pkg; do
@@ -64,7 +59,7 @@ jobs:
             if [[ $f != signatures.txt ]]; then
               product=${f%%_darwin_*}
               sig=$(awk -v f="$f" '$2==f {print $1; n++} END{if (n!=1) exit 1}' signatures.txt)
-              ./mynet_verifier release-sign verify-artifact --pub ed25519.pub \
+              ./mynet_verifier release-sign verify-artifact --pub @embedded \
                 --product "$product" --version "$version" \
                 --platform darwin --arch arm64 --file "$f" --sig "$sig"
             fi
@@ -99,7 +94,7 @@ jobs:
           test -n "$CTL_TOKEN"
           sh desktop/scripts/publish-ctl-release.sh --stage "$PWD/stage" --version "$VERSION" \
             --channel beta --is-stable 0 --ctl-url https://ctl.mynet.club \
-            --pub "$PWD/ed25519.pub" --verifier "$PWD/mynet_verifier" \
+            --pub @embedded --verifier "$PWD/mynet_verifier" \
             --confirmed-manifest "$PWD/confirmed.tsv"
           test "$(wc -l < confirmed.tsv)" -eq 4
           # Refuse to publish a draft whose asset identities changed during verification.
