@@ -41,7 +41,33 @@ if [ -z "$VERSION" ]; then
 fi
 
 WORK_TMP=$(mktemp -d)
-echo "▸ MyNet 发布流水线：target=${TARGET} arch=${ARCH:-auto} version=${VERSION}"
+
+# ── GNB 协同版本锁（SSOT: release-lock.json）─────────────────────────────
+GNB_LOCK_FILE="${GNB_LOCK_FILE:-$ROOT/release-lock.json}"
+GNB_LOCK_VERSION=""
+GNB_LOCK_COMMIT=""
+if [ -f "$GNB_LOCK_FILE" ] && command -v jq >/dev/null 2>&1; then
+  GNB_LOCK_VERSION=$(jq -r '.gnb.version // empty' "$GNB_LOCK_FILE")
+  GNB_LOCK_COMMIT=$(jq -r '.gnb.commit // empty' "$GNB_LOCK_FILE")
+fi
+GNB_ACTUAL_COMMIT=$(git -C "$GNB_DIR_SRC" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+GNB_VERSION="${GNB_VERSION:-${GNB_LOCK_VERSION:-unknown}}"
+GNB_BASELINE="${GNB_VERSION}-${GNB_ACTUAL_COMMIT}"
+
+if [ -n "$GNB_LOCK_COMMIT" ] && [ "$GNB_ACTUAL_COMMIT" != "unknown" ]; then
+  case "$GNB_ACTUAL_COMMIT" in
+    "$GNB_LOCK_COMMIT"* ) ;;
+    * )
+      if [ "${GNB_LOCK_STRICT:-0}" = "1" ]; then
+        echo "✗ mynet_gnb HEAD ($GNB_ACTUAL_COMMIT) 与 release-lock.json 锁定值 ($GNB_LOCK_COMMIT) 不一致" >&2
+        exit 1
+      fi
+      echo "⚠ 警告：mynet_gnb HEAD ($GNB_ACTUAL_COMMIT) 与 release-lock.json ($GNB_LOCK_COMMIT) 不一致；继续使用实际 commit 注入版本戳" >&2
+      ;;
+  esac
+fi
+
+echo "▸ MyNet 发布流水线：target=${TARGET} arch=${ARCH:-auto} version=${VERSION} gnb=${GNB_BASELINE}"
 
 prepare_gui() {
   if [ "$SKIP_GUI" -eq 0 ]; then
@@ -117,7 +143,7 @@ build_agent_for() {
   _ext=""
   [ "$_plat" = "windows" ] && _ext=".exe"
 
-  _agent_flags="-s -w -X github.com/mynet-club/mynet_agent/mynet.Version=$VERSION -X github.com/mynet-club/mynet_agent/shared/utils.AppVersion=$VERSION"
+  _agent_flags="-s -w -X github.com/mynet-club/mynet_agent/mynet.Version=$VERSION -X github.com/mynet-club/mynet_agent/shared/utils.AppVersion=$VERSION -X github.com/mynet-club/mynet_agent/shared/utils.GnbBaseline=$GNB_BASELINE"
   case "$VERSION" in
     *-rc.*|*-beta.*)
       _agent_flags="$_agent_flags -X github.com/mynet-club/mynet_agent/mynet/upgrade.DefaultChannel=beta -X github.com/mynet-club/mynet_agent/mynet/upgrade.DefaultMode=notify" ;;
@@ -146,6 +172,7 @@ build_agent_for() {
     _gui_spa="$GUI_DIR/dist/spa"
     [ -d "$_gui_spa" ] || _gui_spa="$GUI_DIR/dist"
     sh scripts/build-sources.sh . "$GUI_DIR" "$_gui_spa" "$ROOT" "$_stage/SOURCES.txt"
+    printf 'gnb_version=%s\ngnb_commit=%s\ngnb_baseline=%s\n' "$GNB_VERSION" "$GNB_ACTUAL_COMMIT" "$GNB_BASELINE" >> "$_stage/SOURCES.txt"
   )
 }
 
