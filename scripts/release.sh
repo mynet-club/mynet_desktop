@@ -271,11 +271,23 @@ generate_checksums() {
 prepare_gui
 
 case "$TARGET" in
-  linux)   release_linux "${ARCH:-amd64}" ;;
+  linux)
+    if [ -n "$ARCH" ]; then
+      release_linux "$ARCH"
+    else
+      release_linux "amd64"
+      release_linux "arm64"
+    fi
+    ;;
   windows) release_windows "${ARCH:-amd64}" ;;
   darwin)  release_darwin "${ARCH:-arm64}" ;;
   all)
-    release_linux "${ARCH:-amd64}"
+    if [ -n "$ARCH" ]; then
+      release_linux "$ARCH"
+    else
+      release_linux "amd64"
+      release_linux "arm64"
+    fi
     release_windows "amd64"
     release_darwin "arm64"
     ;;

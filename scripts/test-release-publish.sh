@@ -388,7 +388,7 @@ cat > "$T/Fake.app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.5.0-rc.6</string></dict></plist>
 PLIST
 ST5="$T/stage5"; mkdir -p "$ST5"
-for _f in mynet_agent_linux_amd64_v0.5.0-rc.6.tar.gz mynet_lite_linux_amd64_v0.5.0-rc.6.tar.gz; do
+for _f in mynet_agent_linux_amd64_v0.5.0-rc.6.tar.gz mynet_lite_linux_amd64_v0.5.0-rc.6.tar.gz mynet_agent_linux_arm64_v0.5.0-rc.6.tar.gz mynet_lite_linux_arm64_v0.5.0-rc.6.tar.gz; do
   printf 'x' > "$ST5/$_f"
 done
 if sh "$VERIFY_VER" --version v0.5.0-rc.6 --repo-root "$FAKE_REPO" --app "$T/Fake.app" --stage "$ST5" --targets linux >/dev/null 2>&1; then

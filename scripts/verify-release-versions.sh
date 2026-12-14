@@ -82,10 +82,10 @@ if [ -n "$STAGE_DIR" ] && [ -n "$TARGETS" ]; then
       _expected="mynet_agent_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.exe mynet_desktop_windows_amd64_${VERSION}.exe"
       ;;
     linux)
-      _expected="mynet_agent_linux_amd64_${VERSION}.tar.gz mynet_lite_linux_amd64_${VERSION}.tar.gz"
+      _expected="mynet_agent_linux_amd64_${VERSION}.tar.gz mynet_lite_linux_amd64_${VERSION}.tar.gz mynet_agent_linux_arm64_${VERSION}.tar.gz mynet_lite_linux_arm64_${VERSION}.tar.gz"
       ;;
     all)
-      _expected="mynet_agent_darwin_arm64_${VERSION}.tar.gz mynet_lite_darwin_arm64_${VERSION}.tar.gz mynet_lite_darwin_arm64_${VERSION}.pkg mynet_desktop_darwin_arm64_${VERSION}.pkg mynet_agent_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.exe mynet_desktop_windows_amd64_${VERSION}.exe mynet_agent_linux_amd64_${VERSION}.tar.gz mynet_lite_linux_amd64_${VERSION}.tar.gz"
+      _expected="mynet_agent_darwin_arm64_${VERSION}.tar.gz mynet_lite_darwin_arm64_${VERSION}.tar.gz mynet_lite_darwin_arm64_${VERSION}.pkg mynet_desktop_darwin_arm64_${VERSION}.pkg mynet_agent_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.zip mynet_lite_windows_amd64_${VERSION}.exe mynet_desktop_windows_amd64_${VERSION}.exe mynet_agent_linux_amd64_${VERSION}.tar.gz mynet_lite_linux_amd64_${VERSION}.tar.gz mynet_agent_linux_arm64_${VERSION}.tar.gz mynet_lite_linux_arm64_${VERSION}.tar.gz"
       ;;
     *)
       echo "✗ 不支持的 targets: $TARGETS" >&2
