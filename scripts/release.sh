@@ -3,6 +3,7 @@
 #
 # 用法：
 #   sh scripts/release.sh --target <linux|windows|darwin|all> [--arch <amd64|arm64>] [--version vX.Y.Z] [--skip-gui] [--skip-desktop] [--upload]
+# UTC_BIN_ROOT/<platform>_<arch>/utcd[.exe]；单目标可用 UTC_DIR 指定目录。
 set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -41,6 +42,45 @@ if [ -z "$VERSION" ]; then
 fi
 
 WORK_TMP=$(mktemp -d)
+trap 'rm -rf "$WORK_TMP"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# The workflow and direct uploads require UTC in both installer variants.
+if [ "$DO_UPLOAD" -eq 1 ]; then
+  UTC_REQUIRED=1
+fi
+export UTC_REQUIRED
+
+stage_utcd() {
+  platform=$1
+  arch=$2
+  bin=$3
+  source_dir=$(sh "$SCRIPT_DIR/resolve-utcd.sh" "$platform" "$arch" "${UTC_BIN_ROOT:-$ROOT/../mynet_utc/bin}") || return
+  [ -n "$source_dir" ] || return 0
+  stage_dir="$WORK_TMP/utc_${platform}_${arch}"
+  mkdir -p "$stage_dir"
+  install -m 0755 "$source_dir/$bin" "$stage_dir/$bin"
+  if [ -n "${UTC_LOCK_FILE:-}" ]; then
+    expected=$(jq -er --arg key "${platform}_${arch}" '.utcd.sha256[$key]' "$UTC_LOCK_FILE") || return 1
+    printf '%s  %s\n' "$expected" "$stage_dir/$bin" | sha256sum -c - >&2 || return 1
+  fi
+  printf '%s\n' "$stage_dir"
+}
+
+case "$TARGET" in
+  windows)
+    if [ "${ARCH:-amd64}" != amd64 ]; then
+      echo "✗ Windows 安装器仅支持 amd64" >&2
+      exit 2
+    fi
+    WINDOWS_UTC=$(stage_utcd windows amd64 utcd.exe)
+    ;;
+  darwin) DARWIN_UTC=$(stage_utcd darwin "${ARCH:-arm64}" utcd) ;;
+  all)
+    WINDOWS_UTC=$(stage_utcd windows amd64 utcd.exe)
+    DARWIN_UTC=$(stage_utcd darwin arm64 utcd)
+    ;;
+esac
 
 # ── GNB 协同版本锁（SSOT: release-lock.json）─────────────────────────────
 GNB_LOCK_FILE="${GNB_LOCK_FILE:-$ROOT/release-lock.json}"
@@ -189,10 +229,7 @@ release_windows() {
   _a="${1:-amd64}"
   build_agent_for windows "$_a"
   _gnb=$(build_gnb_for windows "$_a")
-  _utc_dir="${UTC_DIR:-}"
-  if [ -z "$_utc_dir" ] && [ -f "$ROOT/../mynet_utc/bin/windows/utcd.exe" ]; then
-    _utc_dir="$ROOT/../mynet_utc/bin/windows"
-  fi
+  _utc_dir="$WINDOWS_UTC"
   _slim="$WORK_TMP/mynetd_slim_windows_${_a}.exe"
   _stage="$AGENT_DIR/dist/mynet_agent_windows_${_a}_${VERSION}"
 
@@ -218,12 +255,7 @@ release_darwin() {
   _a="${1:-arm64}"
   build_agent_for darwin "$_a"
   _gnb=$(build_gnb_for darwin "$_a")
-  _utc_dir="${UTC_DIR:-}"
-  if [ -z "$_utc_dir" ] && [ -f "$ROOT/../mynet_utc/bin/macos/utcd" ]; then
-    _utc_dir="$WORK_TMP/utc_darwin_${_a}"
-    mkdir -p "$_utc_dir"
-    cp "$ROOT/../mynet_utc/bin/macos/utcd" "$_utc_dir/utcd"
-  fi
+  _utc_dir="$DARWIN_UTC"
   _slim="$WORK_TMP/mynetd_slim_darwin_${_a}"
   _stage="$AGENT_DIR/dist/mynet_agent_darwin_${_a}_${VERSION}"
 
@@ -239,6 +271,11 @@ release_darwin() {
     && (command -v xar >/dev/null 2>&1 || [ -x /opt/osxcross/bin/xar ]) \
     && (command -v mkbom >/dev/null 2>&1 || [ -x /usr/local/bin/mkbom ]); then
     _can_pkg=1
+  fi
+
+  if [ "$_can_pkg" -eq 0 ] && [ "${UTC_REQUIRED:-0}" = 1 ]; then
+    echo "✗ 发布 macOS 安装器需要 pkgbuild 或 xar/mkbom/cpio" >&2
+    exit 1
   fi
 
   echo "▸ [3/4] 打包 macOS (${_a})"

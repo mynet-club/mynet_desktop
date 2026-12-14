@@ -70,13 +70,7 @@ if [ -n "$GNB_DIR" ] && [ ! -f "$GNB_DIR/gnb" ]; then
   echo "✗ GNB_DIR 缺少 gnb: $GNB_DIR" >&2
   exit 1
 fi
-if [ -n "$UTC_DIR" ] && [ ! -f "$UTC_DIR/utcd" ]; then
-  echo "✗ UTC_DIR 缺少 utcd: $UTC_DIR" >&2
-  exit 1
-fi
-if [ -z "$UTC_DIR" ] && [ -f "$ROOT/../mynet_utc/bin/macos/utcd" ]; then
-  UTC_DIR="$ROOT/../mynet_utc/bin/macos"
-fi
+UTC_DIR=$(sh "$ROOT/scripts/resolve-utcd.sh" darwin "$arch" "${UTC_BIN_ROOT:-$ROOT/../mynet_utc/bin}")
 
 PKG_ID=club.mynet.lite
 [ -n "$DESKTOP_APP" ] && PKG_ID=club.mynet.desktop

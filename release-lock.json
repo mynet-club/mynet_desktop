@@ -4,5 +4,12 @@
     "version": "1.6.9",
     "ref": "675d9c2",
     "commit": "675d9c2"
+  },
+  "utcd": {
+    "commit": "6e987c6e8a8c84afdef739d6d573a68df8140802",
+    "sha256": {
+      "darwin_arm64": "13e705446996b38bd72395355f95a71e79e52c4740910e838293fbbbc91577e0",
+      "windows_amd64": "9cd7c94b15d8a9f2f66c087e008f0e6b8a8ae447ccef9c3a15d00ab44e98d9fc"
+    }
   }
 }

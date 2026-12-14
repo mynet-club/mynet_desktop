@@ -45,9 +45,9 @@ on:
         required: false
         default: "main"
       gnb_ref:
-        description: "mynet_gnb 的 git ref（默认 main）"
+        description: "mynet_gnb 的 git ref（默认 release-lock.json）"
         required: false
-        default: "main"
+        default: ""
       skip_existing:
         description: "若 CTL 已存在同版本同产物则跳过上传（用于断点续传）"
         required: false
@@ -79,9 +79,16 @@ jobs:
       MYNET_SIGN_PUB: /opt/secrets/mynet-release-signing/ed25519.pub
       APPLE_SIGN_DIR: /opt/secrets/apple-signing
       TAURI_SIGNING_PRIVATE_KEY_PATH: /opt/secrets/mynet-release-signing/tauri.key
+      UTC_ARTIFACTS: /opt/mynet-club/artifacts/utcd
+      UTC_REQUIRED: "1"
       PREBUILT_MACOS_APP: /opt/mynet-club/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Checkout mynet_desktop
+        uses: actions/checkout@v4
+        with:
+          path: mynet_desktop
+
       - name: Resolve release parameters
         id: r
         env:
@@ -153,11 +160,6 @@ jobs:
       - name: Clean workspace dist
         run: rm -rf "$GITHUB_WORKSPACE/mynet_desktop/dist" "$GITHUB_WORKSPACE/stage"
 
-      - name: Checkout mynet_desktop
-        uses: actions/checkout@v4
-        with:
-          path: mynet_desktop
-
       - name: Checkout mynet_agent
         uses: actions/checkout@v4
         with:
@@ -226,6 +228,13 @@ jobs:
         run: |
           set -euo pipefail
           test -f "$MYNET_SIGN_KEY" || { echo "✗ 缺少签名私钥: $MYNET_SIGN_KEY" >&2; exit 1; }
+          if [ "$TARGETS" != linux ]; then
+            utc_commit=$(jq -er '.utcd.commit' release-lock.json)
+            [[ "$utc_commit" =~ ^[a-f0-9]{40}$ ]]
+            export UTC_BIN_ROOT="$UTC_ARTIFACTS/$utc_commit"
+            unset UTC_DIR
+            export UTC_LOCK_FILE="$PWD/release-lock.json"
+          fi
           GNB_LOCK_STRICT=1 sh scripts/release.sh --target "$TARGETS" --version "$VER" --skip-gui
 
       - name: Stage versioned artifacts & verify Ed25519 signatures

@@ -108,15 +108,7 @@ if [ -n "$GNB_DIR" ]; then
   fi
   GNB_DIR=$(cd "$GNB_DIR" && pwd)
 fi
-if [ -n "$UTC_DIR" ]; then
-  if [ ! -f "$UTC_DIR/utcd.exe" ]; then
-    echo "✗ UTC_DIR 缺少 utcd.exe: $UTC_DIR" >&2
-    exit 1
-  fi
-  UTC_DIR=$(cd "$UTC_DIR" && pwd)
-elif [ -f "$ROOT/../mynet_utc/bin/windows/utcd.exe" ]; then
-  UTC_DIR=$(cd "$ROOT/../mynet_utc/bin/windows" && pwd)
-fi
+UTC_DIR=$(sh "$ROOT/scripts/resolve-utcd.sh" windows "$arch" "${UTC_BIN_ROOT:-$ROOT/../mynet_utc/bin}")
 
 OUT_DIR="$ROOT/dist"
 mkdir -p "$OUT_DIR"
