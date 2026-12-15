@@ -147,7 +147,7 @@ build_gnb_for() {
       cp "$_src_copy/gnb" "$_src_copy/gnb_ctl" "$_src_copy/gnb_crypto" "$_src_copy/gnb_es" "$_out/"
       ;;
     windows)
-      (cd "$_src_copy" && make -f Makefile.mingw_x86_64 CC="${WIN_CC:-x86_64-w64-mingw32-gcc}" CFLAGS="-DSIGALRM=14" -j4) >&2
+      (cd "$_src_copy" && make -f Makefile.mingw_x86_64 CC="${WIN_CC:-x86_64-w64-mingw32-gcc}" WINDRES="${WIN_WINDRES:-x86_64-w64-mingw32-windres}" CFLAGS="-DSIGALRM=14" -j4) >&2
       cp "$_src_copy/gnb.exe" "$_src_copy/gnb_ctl.exe" "$_src_copy/gnb_crypto.exe" "$_src_copy/gnb_es.exe" "$_out/"
       ;;
     darwin)
@@ -292,7 +292,7 @@ release_darwin() {
     echo "  ⚠ 当前宿主缺少 pkgbuild 且无完整 xar/mkbom/cpio，已完成 darwin Agent CLI 归档" >&2
   fi
 
-  for _p in "$DIST_DIR"/mynet_*_darwin_"${_a}"_"${VERSION}".pkg; do
+  for _p in "$DIST_DIR"/mynet_darwin_"${_a}"_"${VERSION}".pkg "$DIST_DIR"/mynet-lite_darwin_"${_a}"_"${VERSION}".pkg; do
     [ -f "$_p" ] && sh "$SCRIPT_DIR/sign-release.sh" darwin-pkg "$_p"
   done
 }
