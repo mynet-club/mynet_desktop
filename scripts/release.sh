@@ -91,11 +91,12 @@ if [ -f "$GNB_LOCK_FILE" ] && command -v jq >/dev/null 2>&1; then
   GNB_LOCK_COMMIT=$(jq -r '.gnb.commit // empty' "$GNB_LOCK_FILE")
 fi
 GNB_ACTUAL_COMMIT=$(git -C "$GNB_DIR_SRC" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+GNB_ACTUAL_FULL_COMMIT=$(git -C "$GNB_DIR_SRC" rev-parse HEAD 2>/dev/null || echo "unknown")
 GNB_VERSION="${GNB_VERSION:-${GNB_LOCK_VERSION:-unknown}}"
 GNB_BASELINE="${GNB_VERSION}-${GNB_ACTUAL_COMMIT}"
 
-if [ -n "$GNB_LOCK_COMMIT" ] && [ "$GNB_ACTUAL_COMMIT" != "unknown" ]; then
-  case "$GNB_ACTUAL_COMMIT" in
+if [ -n "$GNB_LOCK_COMMIT" ] && [ "$GNB_ACTUAL_FULL_COMMIT" != "unknown" ]; then
+  case "$GNB_ACTUAL_FULL_COMMIT" in
     "$GNB_LOCK_COMMIT"* ) ;;
     * )
       if [ "${GNB_LOCK_STRICT:-0}" = "1" ]; then
