@@ -24,9 +24,9 @@ def digest(path):
 
 # Public installer/archive matrix. Tauri updater payloads live under updater/.
 TARGETS = {
-    "darwin": (("arm64",), "tar.gz", "pkg"),
+    "darwin": (("arm64",), "tgz", "pkg"),
     "windows": (("amd64",), "zip", "exe"),
-    "linux": (("amd64", "arm64"), "tar.gz", None),
+    "linux": (("amd64", "arm64"), "tgz", None),
 }
 
 
@@ -40,15 +40,16 @@ def validate_stage(stage, version, target="all", completeness="exact"):
             continue
         for arch in arches:
             suffix = f"{platform}_{arch}_{version}"
-            for product in ("agent", "lite"):
-                expected.add(f"mynet_{product}_{suffix}.{archive}")
+            for product in ("mynet-cli", "mynet-lite"):
+                expected.add(f"{product}_{suffix}.{archive}")
             if installer:
-                for product in ("lite", "desktop"):
-                    expected.add(f"mynet_{product}_{suffix}.{installer}")
+                for product in ("mynet-lite", "mynet"):
+                    expected.add(f"{product}_{suffix}.{installer}")
     actual = set()
-    for path in Path(stage).glob("mynet_*"):
-        require(path.is_file() and path.stat().st_size > 0, "Empty or invalid artifact: " + path.name)
-        actual.add(path.name)
+    for pattern in ("mynet_*", "mynet-lite_*", "mynet-cli_*"):
+        for path in Path(stage).glob(pattern):
+            require(path.is_file() and path.stat().st_size > 0, "Empty or invalid artifact: " + path.name)
+            actual.add(path.name)
     require(actual, "No MyNet release artifacts")
     require(not actual - expected, "Unexpected artifacts: " + ", ".join(sorted(actual - expected)))
     if completeness == "exact":
@@ -107,7 +108,12 @@ def package(source, out):
 
 def github(stage, channel, assets):
     root = Path(stage)
-    files = {p.name: p for p in root.glob("mynet_*")}
+    files = {
+        p.name: p
+        for pattern in ("mynet_*", "mynet-lite_*", "mynet-cli_*")
+        for p in root.glob(pattern)
+        if p.is_file()
+    }
     confirmed = {}
     for line in (root / "ctl_confirmed.tsv").read_text().splitlines():
         name, sha, sig, ch = line.split("\t")

@@ -33,7 +33,7 @@ fi
 
 # kind 归属先于内容检查：目录归属错了就别再报「缺 mynet.exe」误导排查
 case "$SRC" in
-  *mynet_agent_windows_*) ;;
+  *mynet-cli_windows_*|*mynet_agent_windows_*) ;;
   *)
     echo "✗ $SRC 不是 windows 产物目录（build-nsis 只接受 mynet_agent_windows_*）" >&2
     exit 1
@@ -79,7 +79,7 @@ if [ "$got" != "$WINTUN_SHA256" ]; then
 fi
 
 base=$(basename "$SRC")
-arch=$(printf '%s' "$base" | sed -n 's/^mynet_agent_windows_\([^_]*\)_.*/\1/p')
+arch=$(printf '%s' "$base" | sed -nE 's/^(mynet-cli|mynet_agent)_windows_([^_]+)_.*/\2/p')
 [ -n "$arch" ] || arch=amd64
 
 # .nsi 里有中文（MessageBox / 注释），NSIS 3 只认「带 BOM 的 UTF-8」；
@@ -113,9 +113,9 @@ UTC_DIR=$(sh "$ROOT/scripts/resolve-utcd.sh" windows "$arch" "${UTC_BIN_ROOT:-$R
 OUT_DIR="$ROOT/dist"
 mkdir -p "$OUT_DIR"
 if [ -n "$DESKTOP_EXE" ]; then
-  OUTFILE="$OUT_DIR/mynet_desktop_windows_${arch}_${VERSION}.exe"
+  OUTFILE="$OUT_DIR/mynet_windows_${arch}_${VERSION}.exe"
 else
-  OUTFILE="$OUT_DIR/mynet_lite_windows_${arch}_${VERSION}.exe"
+  OUTFILE="$OUT_DIR/mynet-lite_windows_${arch}_${VERSION}.exe"
 fi
 SIDECAR="${OUTFILE}.SOURCES.txt"
 

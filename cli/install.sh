@@ -53,11 +53,15 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 BIN_DST="${PREFIX}/bin"
 
 if [ "$DO_UNINSTALL" -eq 1 ]; then
-  echo "▸ 卸载 MyNet Agent (CLI)..."
+  echo "▸ 卸载 MyNet CLI..."
   if [ -x "${BIN_DST}/mynet" ]; then
     "${BIN_DST}/mynet" uninstall --home "${HOME_DIR}" --keep-bin || true
   fi
-  for f in mynet mynetd gnb gnb_ctl gnb_crypto gnb_es; do
+  if [ "$(uname -s)" = "Darwin" ]; then
+    launchctl bootout system/club.mynet.mynetd 2>/dev/null || true
+    launchctl bootout system/com.mynet.mynetd 2>/dev/null || true
+  fi
+  for f in mynet mynetd gnb gnb_ctl gnb_crypto gnb_es utcd; do
     rm -f "${BIN_DST}/${f}"
   done
   if [ -L /usr/local/bin/mynet ] && [ "$(readlink /usr/local/bin/mynet)" = "${BIN_DST}/mynet" ]; then
@@ -75,8 +79,9 @@ fi
 echo "▸ 安装 MyNet Agent (CLI) 到 ${BIN_DST}..."
 mkdir -p "${BIN_DST}" "${HOME_DIR}/conf" "${HOME_DIR}/var"
 
-# 停掉旧服务避免覆写占用
+# 停掉旧服务避免覆写占用（兼容旧 com.mynet.mynetd 与新 club.mynet.mynetd）
 if [ "$(uname -s)" = "Darwin" ]; then
+  launchctl bootout system/club.mynet.mynetd 2>/dev/null || true
   launchctl bootout system/com.mynet.mynetd 2>/dev/null || true
 elif command -v systemctl >/dev/null 2>&1; then
   systemctl stop mynetd 2>/dev/null || true

@@ -10,15 +10,15 @@ MyNet 非 OpenWrt 平台适配层：安装 · 系统服务 · 打包。
 | 二进制布局与 PATH、conf 模板、logrotate | WebUI 业务（归 mynet_web） |
 | 安装器：tgz 布局 / macOS .pkg+.dmg / Windows NSIS .exe | 长期保留 Node 客户端 |
 
-产物命名：**`mynet_agent_*`**（不是 `agent_*`）。
+产物命名（SSOT 见 [docs/RELEASE_PACKAGING_SPEC_20261215.md](docs/RELEASE_PACKAGING_SPEC_20261215.md)）：`{product}_{platform}_{arch}_{ver}.{ext}`，主产品族为 **`mynet`** / **`mynet-lite`** / **`mynet-cli`**（不是 `agent_*`）。
 
 ## 三种客户端形态
 
-| 形态 | 组件 | 交互方式 | 适用场景 |
+| 形态（CTL `product`） | 组件 | 交互方式 | 适用场景 |
 |---|---|---|---|
-| **MyNet Desktop**（桌面完整版） | `app/`（Tauri v2） + `mynetd` | 独立应用窗口 + 系统托盘，所有页面在 App 内响应 | 常规 macOS / Windows 桌面用户 |
-| **MyNet Lite**（轻量托盘版） | `mynet_tray` + `mynetd` | 无独立 WebView 窗口、低内存驻留托盘，按需在浏览器打开面板 | 开发者、低资源桌面环境 |
-| **MyNet Agent**（无头服务版） | `mynet` + `mynetd` | 无图形依赖，配合 Nginx 反代 WebUI 或 OpenWrt LuCI 管理 | Linux 服务器、OpenWrt 路由器 |
+| **MyNet**（`mynet`，完整桌面版） | `app/`（Tauri v2） + `mynetd` | 独立应用窗口 + 系统托盘，所有页面在 App 内响应 | 常规 macOS / Windows 桌面用户 |
+| **MyNet Lite**（`mynet-lite`，轻量版） | `mynet_tray`（macOS/Windows）+ `mynetd`（含内嵌 WebUI） | 低内存驻留托盘或无托盘，浏览器打开 `127.0.0.1:8096` 面板 | 开发者、低资源桌面 / Linux 节点 |
+| **MyNet CLI**（`mynet-cli`，纯命令行版） | `mynet` + 瘦版 `mynetd`（无 WebUI） | 无图形依赖，纯 CLI 与远端/LuCI 管理 | Linux 服务器、OpenWrt 路由器 |
 
 ## 三平台安装器
 

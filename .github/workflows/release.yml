@@ -249,14 +249,14 @@ jobs:
 
           found=0
           for f in \
-            "$DIST"/mynet_agent_*_"${VER}".tar.gz \
-            "$DIST"/mynet_agent_*_"${VER}".zip \
-            "$DIST"/mynet_lite_*_"${VER}".tar.gz \
-            "$DIST"/mynet_lite_*_"${VER}".zip \
-            "$DIST"/mynet_lite_*_"${VER}".pkg \
-            "$DIST"/mynet_lite_*_"${VER}".exe \
-            "$DIST"/mynet_desktop_*_"${VER}".pkg \
-            "$DIST"/mynet_desktop_*_"${VER}".exe; do
+            "$DIST"/mynet-cli_*_"${VER}".tgz \
+            "$DIST"/mynet-cli_*_"${VER}".zip \
+            "$DIST"/mynet-lite_*_"${VER}".tgz \
+            "$DIST"/mynet-lite_*_"${VER}".zip \
+            "$DIST"/mynet-lite_*_"${VER}".pkg \
+            "$DIST"/mynet-lite_*_"${VER}".exe \
+            "$DIST"/mynet_*_"${VER}".pkg \
+            "$DIST"/mynet_*_"${VER}".exe; do
             [ -f "$f" ] || continue
             cp "$f" "$STAGE/$(basename "$f")"
             found=$((found + 1))
@@ -272,20 +272,20 @@ jobs:
 
           (cd mynet_agent && go build -o "$STAGE/.mynet_verifier" ./cmd/mynet)
           : > "$STAGE/signatures.txt"
-          for f in "$STAGE"/mynet_*; do
+          for f in "$STAGE"/mynet_* "$STAGE"/mynet-lite_* "$STAGE"/mynet-cli_*; do
             b=$(basename "$f")
             sig=$(awk -v f="$b" '$2==f {print $1; n++} END{if (n!=1) exit 1}' "$DIST/signatures.txt")
             printf '%s  %s\n' "$sig" "$b" >> "$STAGE/signatures.txt"
 
             case "$b" in
-              mynet_agent_*)   prod=mynet_agent ;;
-              mynet_lite_*)    prod=mynet_lite ;;
-              mynet_desktop_*) prod=mynet_desktop ;;
+              mynet-cli_*)   prod=mynet_agent ;;
+              mynet-lite_*)    prod=mynet_lite ;;
+              mynet_*) prod=mynet_desktop ;;
               *) echo "✗ 未知产物前缀: $b" >&2; exit 1 ;;
             esac
             rest=${b#"${prod}_"}
             case "$b" in
-              *.tar.gz) rest=${rest%.tar.gz} ;;
+              *.tgz) rest=${rest%.tgz} ;;
               *)        rest=${rest%.*} ;;
             esac
             plat=${rest%%_*}
@@ -298,7 +298,7 @@ jobs:
           done
           rm -f "$STAGE/.mynet_verifier"
 
-          for file in "$STAGE"/mynet_desktop_*; do
+          for file in "$STAGE"/mynet_*; do
             [ -f "$file" ] || continue
             case "$file" in
               *.pkg) src="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"

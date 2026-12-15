@@ -178,7 +178,7 @@ build_gnb_for() {
 build_agent_for() {
   _plat=$1
   _arch=$2
-  _stage="$AGENT_DIR/dist/mynet_agent_${_plat}_${_arch}_${VERSION}"
+  _stage="$AGENT_DIR/dist/mynet-cli_${_plat}_${_arch}_${VERSION}"
   _slim="$WORK_TMP/mynetd_slim_${_plat}_${_arch}"
   _ext=""
   [ "$_plat" = "windows" ] && _ext=".exe"
@@ -231,7 +231,7 @@ release_windows() {
   _gnb=$(build_gnb_for windows "$_a")
   _utc_dir="$WINDOWS_UTC"
   _slim="$WORK_TMP/mynetd_slim_windows_${_a}.exe"
-  _stage="$AGENT_DIR/dist/mynet_agent_windows_${_a}_${VERSION}"
+  _stage="$AGENT_DIR/dist/mynet-cli_windows_${_a}_${VERSION}"
 
   if [ "$SKIP_DESKTOP" -eq 0 ]; then
     echo "▸ [3/4] 编译 Windows Tauri Desktop 并打包三件套"
@@ -246,7 +246,7 @@ release_windows() {
   else
     echo "▸ [3/4] 打包 Windows（Agent + Lite，已跳过 Desktop）"
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
-    (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet_lite sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet-lite sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" sh nsis/build-nsis.sh "$_stage" "$VERSION")
   fi
 }
@@ -257,7 +257,7 @@ release_darwin() {
   _gnb=$(build_gnb_for darwin "$_a")
   _utc_dir="$DARWIN_UTC"
   _slim="$WORK_TMP/mynetd_slim_darwin_${_a}"
-  _stage="$AGENT_DIR/dist/mynet_agent_darwin_${_a}_${VERSION}"
+  _stage="$AGENT_DIR/dist/mynet-cli_darwin_${_a}_${VERSION}"
 
   sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_stage"
   sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_gnb"
@@ -282,11 +282,11 @@ release_darwin() {
   if [ "$_can_pkg" -eq 1 ] && [ "$SKIP_DESKTOP" -eq 0 ]; then
     (cd "$ROOT" && make pack-darwin-all ARCH="$_a" VERSION="$VERSION" GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" MYNETD_SLIM="$_slim")
   elif [ "$_can_pkg" -eq 1 ]; then
-    (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet_lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet-lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" sh macos/build-pkg.sh "$_stage" "$VERSION")
   else
-    (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet_lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet-lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     echo "  ⚠ 当前宿主缺少 pkgbuild 且无完整 xar/mkbom/cpio，已完成 darwin Agent CLI 归档" >&2
   fi
@@ -307,7 +307,7 @@ generate_checksums() {
       _sha="shasum -a 256"
     fi
     : > checksums.txt
-    for f in mynet_agent_* mynet_lite_* mynet_desktop_*; do
+    for f in mynet-cli_* mynet-lite_* mynet_*; do
       [ -f "$f" ] || continue
       case "$f" in *.SOURCES.txt) continue ;; esac
       $_sha "$f" >> checksums.txt
@@ -347,12 +347,12 @@ verify_dist_variants() {
     return 0
   fi
   echo "▸ [3.5/4] 解包复核归档产物变体（mynet_lite=embed, mynet_agent=slim）"
-  for _arc in "$DIST_DIR"/mynet_lite_*_"${VERSION}".tar.gz "$DIST_DIR"/mynet_agent_*_"${VERSION}".tar.gz "$DIST_DIR"/mynet_lite_*_"${VERSION}".zip "$DIST_DIR"/mynet_agent_*_"${VERSION}".zip; do
+  for _arc in "$DIST_DIR"/mynet-lite_*_"${VERSION}".tgz "$DIST_DIR"/mynet-cli_*_"${VERSION}".tgz "$DIST_DIR"/mynet-lite_*_"${VERSION}".zip "$DIST_DIR"/mynet-cli_*_"${VERSION}".zip; do
     [ -f "$_arc" ] || continue
     _base=$(basename "$_arc")
     _want_embed=0
     case "$_base" in
-      mynet_lite_*) _want_embed=1 ;;
+      mynet-lite_*) _want_embed=1 ;;
     esac
     _vdir=$(mktemp -d)
     case "$_arc" in

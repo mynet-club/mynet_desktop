@@ -26,7 +26,7 @@ install-hooks:
 # ── 打包（E-7）────────────────────────────────────────────────
 #
 # 前置：mynet_agent 侧先 `make dist`，产物在
-#   ../mynet_agent/dist/mynet_agent_{platform}_{arch}_{version}/
+#   ../mynet_agent/dist/mynet-cli_{platform}_{arch}_{version}/
 # 本目录的 pack-* 只负责「把二进制变成可双击的安装器」。
 #
 # 版本从产物目录取，也可 VERSION=… 覆盖。
@@ -37,8 +37,8 @@ DIST       ?= dist
 pack-linux:
 	@echo "▸ pack-linux（校验 tgz 布局；真包在 mynet_agent 的 make dist）"
 	@test -d "$(AGENT_DIST)" || { echo "✗ 缺 $(AGENT_DIST) —— 先在 mynet_agent 跑 make dist"; exit 1; }
-	@ls "$(AGENT_DIST)"/mynet_agent_linux_*.tgz >/dev/null 2>&1 || { echo "✗ 没有 linux tgz"; exit 1; }
-	@for f in "$(AGENT_DIST)"/mynet_agent_linux_*.tgz; do \
+	@ls "$(AGENT_DIST)"/mynet-cli_linux_*.tgz >/dev/null 2>&1 || { echo "✗ 没有 linux tgz"; exit 1; }
+	@for f in "$(AGENT_DIST)"/mynet-cli_linux_*.tgz; do \
 		echo "  $$f"; \
 		tar -tzf "$$f" | grep -E '/(mynet|mynetd)$$' >/dev/null || { echo "✗ $$f 里没有 mynet/mynetd"; exit 1; }; \
 	done
@@ -47,7 +47,7 @@ pack-linux:
 pack-pkg:
 	@echo "▸ pack-pkg（macOS .pkg）"
 	@command -v pkgbuild >/dev/null 2>&1 || { echo "✗ 需要 macOS 的 pkgbuild"; exit 1; }
-	@for d in "$(AGENT_DIST)"/mynet_agent_darwin_*; do \
+	@for d in "$(AGENT_DIST)"/mynet-cli_darwin_*; do \
 		[ -d "$$d" ] || continue; \
 		case "$$d" in *.tgz|*.zip) continue ;; esac; \
 		ver=$$(basename "$$d" | sed -n 's/.*_\(v[^_]*\)$$/\1/p'); \
@@ -58,11 +58,11 @@ pack-pkg:
 pack-cli:
 	@echo "▸ pack-cli（命令行版 Agent：mynet + mynetd + gnb + 安装脚本）"
 	@test -n "$(GNB_DIR)" || { echo "✗ 需要传 GNB_DIR=/path/to/gnb"; exit 1; }
-	@for d in "$(AGENT_DIST)"/mynet_agent_*; do \
+	@for d in "$(AGENT_DIST)"/mynet-cli_*; do \
 		[ -d "$$d" ] || continue; \
 		case "$$d" in *.tgz|*.zip|*.tar.gz) continue ;; esac; \
 		base=$$(basename "$$d"); \
-		rest=$${base#mynet_agent_}; \
+		rest=$${base#mynet-cli_}; \
 		plat=$${rest%%_*}; tmp=$${rest#*_}; arch=$${tmp%%_*}; ver=$${tmp#*_}; \
 		case "$$plat" in darwin|linux|windows) ;; *) continue ;; esac; \
 		sh cli/build-cli.sh "$$d" "$$plat" "$$arch" "$$ver" || exit 1; \
@@ -71,7 +71,7 @@ pack-cli:
 pack-dmg: pack-pkg
 	@echo "▸ pack-dmg（macOS .dmg）"
 	@command -v hdiutil >/dev/null 2>&1 || { echo "✗ 需要 macOS 的 hdiutil"; exit 1; }
-	@for p in $(DIST)/mynet_lite_darwin_*.pkg $(DIST)/mynet_desktop_darwin_*.pkg $(DIST)/mynet_agent_darwin_*.pkg; do \
+	@for p in $(DIST)/mynet-lite_darwin_*.pkg $(DIST)/mynet_darwin_*.pkg; do \
 		[ -f "$$p" ] || continue; \
 		sh macos/build-dmg.sh "$$p" || exit 1; \
 	done
@@ -80,7 +80,7 @@ pack-nsis:
 	@echo "▸ pack-nsis（Windows .exe）"
 	@command -v makensis >/dev/null 2>&1 || { echo "✗ 需要 makensis（brew install makensis）"; exit 1; }
 	@found=0; \
-	for d in "$(AGENT_DIST)"/mynet_agent_windows_*; do \
+	for d in "$(AGENT_DIST)"/mynet-cli_windows_*; do \
 		[ -d "$$d" ] || continue; \
 		case "$$d" in *.tgz|*.zip) continue ;; esac; \
 		[ -f "$$d/mynet.exe" ] || { echo "  ⚠ 跳过 $$d（缺 mynet.exe）"; continue; }; \
@@ -138,10 +138,10 @@ clean-launcher-dupes-apply:
 pack-windows-all:
 	@set -eu; \
 	VER="$(VERSION)"; [ -n "$$VER" ] || VER=$$(git -C "$(AGENT_DIR)" describe --tags --always); \
-	STAGE="$(AGENT_DIR)/dist/mynet_agent_windows_amd64_$$VER"; \
+	STAGE="$(AGENT_DIR)/dist/mynet-cli_windows_amd64_$$VER"; \
 	DESKTOP_EXE="app/src-tauri/target/x86_64-pc-windows-msvc/release/mynet-desktop.exe"; \
-	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_agent MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
-	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-cli MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
 	GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"; \
 	DESKTOP_EXE="$$DESKTOP_EXE" GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"
 
@@ -149,10 +149,10 @@ pack-darwin-all:
 	@set -eu; \
 	ARCH="$${ARCH:-arm64}"; \
 	VER="$(VERSION)"; [ -n "$$VER" ] || VER=$$(git -C "$(AGENT_DIR)" describe --tags --always); \
-	STAGE="$(AGENT_DIR)/dist/mynet_agent_darwin_$${ARCH}_$$VER"; \
+	STAGE="$(AGENT_DIR)/dist/mynet-cli_darwin_$${ARCH}_$$VER"; \
 	DESKTOP_APP="app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"; \
-	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_agent MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" darwin "$$ARCH" "$$VER"; \
-	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" darwin "$$ARCH" "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-cli MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" darwin "$$ARCH" "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" darwin "$$ARCH" "$$VER"; \
 	GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"; \
 	DESKTOP_APP="$$DESKTOP_APP" GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" sh macos/build-pkg.sh "$$STAGE" "$$VER"
 
@@ -160,9 +160,9 @@ pack-linux-all:
 	@set -eu; \
 	ARCH="$${ARCH:-amd64}"; \
 	VER="$(VERSION)"; [ -n "$$VER" ] || VER=$$(git -C "$(AGENT_DIR)" describe --tags --always); \
-	STAGE="$(AGENT_DIR)/dist/mynet_agent_linux_$${ARCH}_$$VER"; \
-	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_agent MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" linux "$$ARCH" "$$VER"; \
-	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet_lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" linux "$$ARCH" "$$VER"
+	STAGE="$(AGENT_DIR)/dist/mynet-cli_linux_$${ARCH}_$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-cli MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" linux "$$ARCH" "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" linux "$$ARCH" "$$VER"
 
 # ── 一键编译 + 出包 + checksums + dry-run/上传 ──────────────────
 release-linux:

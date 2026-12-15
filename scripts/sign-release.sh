@@ -100,7 +100,7 @@ cmd_ed25519() {
   (cd "$_agent" && go build -o "$_signer" ./cmd/mynet)
 
   : > "$_dist/signatures.txt"
-  for _f in "$_dist"/mynet_agent_* "$_dist"/mynet_lite_* "$_dist"/mynet_desktop_* "$_dist"/gnb_* "$_dist"/utc_*; do
+  for _f in "$_dist"/mynet-cli_* "$_dist"/mynet-lite_* "$_dist"/mynet_* "$_dist"/gnb_* "$_dist"/utc_*; do
     [ -f "$_f" ] || continue
     _base=$(basename "$_f")
     case "$_base" in *.SOURCES.txt) continue ;; esac
@@ -109,7 +109,7 @@ cmd_ed25519() {
       *)        _ext="${_base##*.}" ;;
     esac
     _prod=""
-    for _cand in mynet_agent mynet_lite mynet_desktop gnb utc; do
+    for _cand in mynet-cli mynet-lite mynet gnb utc; do
       case "$_base" in "${_cand}_"*) _prod="$_cand"; break ;; esac
     done
     [ -n "$_prod" ] || continue

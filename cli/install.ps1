@@ -53,7 +53,7 @@ if ($Uninstall) {
         Where-Object { $_.ExecutablePath -like "$BinDst\*" } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Milliseconds 500
-    foreach ($f in @("mynet.exe", "mynetd.exe", "gnb.exe", "gnb_ctl.exe", "gnb_crypto.exe", "gnb_es.exe", "wintun.dll")) {
+    foreach ($f in @("mynet.exe", "mynetd.exe", "gnb.exe", "gnb_ctl.exe", "gnb_crypto.exe", "gnb_es.exe", "utcd.exe", "wintun.dll")) {
         $p = Join-Path $BinDst $f
         if (Test-Path $p) { Remove-Item -Force $p }
     }

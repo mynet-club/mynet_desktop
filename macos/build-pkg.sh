@@ -33,7 +33,7 @@ AGENT_DIST=$(cd "$SRCDIR" && pwd)
 
 # kind 归属先于内容检查：目录归属错了就别再报「缺 mynet」误导排查
 case "$AGENT_DIST" in
-  *mynet_agent_darwin_*) ;;
+  *mynet-cli_darwin_*|*mynet_agent_darwin_*) ;;
   *)
     echo "✗ $AGENT_DIST 不是 darwin 产物目录（build-pkg 只接受 mynet_agent_darwin_*）" >&2
     exit 1
@@ -56,7 +56,7 @@ fi
 
 # 从产物目录名反推 arch：mynet_agent_darwin_<arch>_<ver>
 base=$(basename "$AGENT_DIST")
-arch=$(printf '%s' "$base" | sed -n 's/^mynet_agent_darwin_\([^_]*\)_.*/\1/p')
+arch=$(printf '%s' "$base" | sed -nE 's/^(mynet-cli|mynet_agent)_darwin_([^_]+)_.*/\2/p')
 [ -n "$arch" ] || arch=universal
 
 DESKTOP_APP=${DESKTOP_APP:-}
@@ -243,9 +243,9 @@ chmod 0755 "$SCRIPTS/preinstall" "$SCRIPTS/postinstall"
 # ── 3. pkgbuild（macOS 原生）或 xar + cpio + mkbom（Linux 构建机）──
 mkdir -p "$OUT_DIR"
 if [ -n "$DESKTOP_APP" ]; then
-  PKG="$OUT_DIR/mynet_desktop_darwin_${arch}_${VERSION}.pkg"
+  PKG="$OUT_DIR/mynet_darwin_${arch}_${VERSION}.pkg"
 else
-  PKG="$OUT_DIR/mynet_lite_darwin_${arch}_${VERSION}.pkg"
+  PKG="$OUT_DIR/mynet-lite_darwin_${arch}_${VERSION}.pkg"
 fi
 
 if command -v pkgbuild >/dev/null 2>&1; then

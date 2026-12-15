@@ -59,9 +59,9 @@ load_updater() {
   updater=""
   updater_sig=""
   case "$1" in
-    mynet_desktop_darwin_*.pkg) updater="$STAGE/updater/$1.app.tar.gz" ;;
-    mynet_desktop_windows_*.exe) updater="$STAGE/updater/$1.zip" ;;
-    mynet_desktop_*) exit 1 ;;
+    mynet_darwin_*.pkg) updater="$STAGE/updater/$1.app.tar.gz" ;;
+    mynet_windows_*.exe) updater="$STAGE/updater/$1.zip" ;;
+    mynet_*) exit 1 ;;
     *) return 0 ;;
   esac
   [ -s "$updater" ] && [ -s "$updater.sig" ] || { echo "Missing signed updater: $1" >&2; exit 1; }
@@ -99,13 +99,13 @@ ARTIFACT_COUNT=0
 python3 "$CONTRACT" stage "$STAGE" "$VER" all subset
 
 # ── 阶段 1：全部产物本地校验 + 验签 + 远端预检（零上传） ──
-for f in "$STAGE"/mynet_*; do
+for f in "$STAGE"/mynet_* "$STAGE"/mynet-lite_* "$STAGE"/mynet-cli_*; do
   [ -f "$f" ] || continue
   b=$(basename "$f")
   case "$b" in
-    mynet_agent_*)   prod=mynet_agent ;;
-    mynet_lite_*)    prod=mynet_lite ;;
-    mynet_desktop_*) prod=mynet_desktop ;;
+    mynet-cli_*)  prod=mynet-cli ;;
+    mynet-lite_*) prod=mynet-lite ;;
+    mynet_*)      prod=mynet ;;
     *) echo "✗ 未知产物前缀: $b" >&2; exit 1 ;;
   esac
 

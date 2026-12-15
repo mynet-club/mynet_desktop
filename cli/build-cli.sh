@@ -4,12 +4,12 @@
 # 用法：
 #   GNB_DIR=/path/to/gnb sh cli/build-cli.sh <agent_dist_dir> <platform> <arch> <version>
 #   例：
-#     GNB_DIR=/opt/mynet/bin sh cli/build-cli.sh ../mynet_agent/dist/mynet_agent_darwin_arm64_v0.1.3 darwin arm64 v0.1.3
-#     GNB_DIR=/opt/mynet-club/mynet_gnb sh cli/build-cli.sh ../mynet_agent/dist/mynet_agent_windows_amd64_v0.1.3 windows amd64 v0.1.3
+#     GNB_DIR=/opt/mynet/bin sh cli/build-cli.sh ../mynet-cli/dist/mynet-cli_darwin_arm64_v0.1.3 darwin arm64 v0.1.3
+#     GNB_DIR=/opt/mynet-club/mynet_gnb sh cli/build-cli.sh ../mynet-cli/dist/mynet-cli_windows_amd64_v0.1.3 windows amd64 v0.1.3
 #
 # 产物：
-#   darwin / linux: dist/mynet_agent_<platform>_<arch>_<version>.tar.gz
-#   windows:        dist/mynet_agent_windows_<arch>_<version>.zip
+#   darwin / linux: dist/mynet-cli_<platform>_<arch>_<version>.tgz
+#   windows:        dist/mynet-cli_windows_<arch>_<version>.zip
 #
 # 内容（无托盘、无桌面壳，纯命令行 + 安装脚本）：
 #   bin/{mynet,mynetd,gnb,gnb_ctl,gnb_crypto,gnb_es} (+ wintun.dll on Windows)
@@ -31,11 +31,11 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 GNB_DIR=${GNB_DIR:-}
 MYNETD_SLIM=${MYNETD_SLIM:-}
-PRODUCT=${PRODUCT:-mynet_agent}
+PRODUCT=${PRODUCT:-mynet-cli}
 
 case "$PRODUCT" in
-  mynet_agent|mynet_lite) ;;
-  *) echo "✗ 不支持的 PRODUCT: $PRODUCT（仅支持 mynet_agent 或 mynet_lite）" >&2; exit 2 ;;
+  mynet-cli|mynet-lite) ;;
+  *) echo "✗ 不支持的 PRODUCT: $PRODUCT（仅支持 mynet-cli 或 mynet-lite）" >&2; exit 2 ;;
 esac
 
 ext=""
@@ -48,7 +48,7 @@ if [ ! -f "$SRCDIR/mynet${ext}" ]; then
   exit 1
 fi
 MYNETD_SRC="$SRCDIR/mynetd${ext}"
-if [ "$PRODUCT" = "mynet_agent" ] && [ -n "$MYNETD_SLIM" ]; then
+if [ "$PRODUCT" = "mynet-cli" ] && [ -n "$MYNETD_SLIM" ]; then
   if [ ! -f "$MYNETD_SLIM" ]; then
     echo "✗ MYNETD_SLIM 不存在: $MYNETD_SLIM" >&2
     exit 1
@@ -59,20 +59,20 @@ if [ ! -f "$MYNETD_SRC" ]; then
   echo "✗ 缺少 $MYNETD_SRC" >&2
   exit 1
 fi
-# 变体硬门禁：mynet_lite 必须内嵌 WebUI（-tags=embed），mynet_agent 必须为瘦版（不含 embed）。
-# 防止 Makefile 命令行变量导出 MYNETD_SLIM 污染 mynet_lite 归档包（如 v0.5.0-rc.4 7.5MB 缺陷）。
+# 变体硬门禁：mynet-lite 必须内嵌 WebUI（-tags=embed），mynet-cli 必须为瘦版（不含 embed）。
+# 防止 Makefile 命令行变量导出 MYNETD_SLIM 污染 mynet-lite 归档包（如 v0.5.0-rc.4 7.5MB 缺陷）。
 if command -v go >/dev/null 2>&1; then
   _build_tags=$(go version -m "$MYNETD_SRC" 2>/dev/null | awk '$1=="build" && $2 ~ /^-tags=/ { sub(/^-tags=/, "", $2); print $2 }' || true)
   _has_embed=0
   case ",${_build_tags}," in
     *,embed,*) _has_embed=1 ;;
   esac
-  if [ "$PRODUCT" = "mynet_lite" ] && [ "$_has_embed" -ne 1 ]; then
-    echo "✗ 变体门禁失败: PRODUCT=mynet_lite 但 $MYNETD_SRC 缺少 -tags=embed（实际 tags='${_build_tags}'）" >&2
+  if [ "$PRODUCT" = "mynet-lite" ] && [ "$_has_embed" -ne 1 ]; then
+    echo "✗ 变体门禁失败: PRODUCT=mynet-lite 但 $MYNETD_SRC 缺少 -tags=embed（实际 tags='${_build_tags}'）" >&2
     exit 1
   fi
-  if [ "$PRODUCT" = "mynet_agent" ] && [ "$_has_embed" -eq 1 ]; then
-    echo "✗ 变体门禁失败: PRODUCT=mynet_agent 但 $MYNETD_SRC 包含 -tags=embed（应传入 MYNETD_SLIM 瘦版二进制）" >&2
+  if [ "$PRODUCT" = "mynet-cli" ] && [ "$_has_embed" -eq 1 ]; then
+    echo "✗ 变体门禁失败: PRODUCT=mynet-cli 但 $MYNETD_SRC 包含 -tags=embed（应传入 MYNETD_SLIM 瘦版二进制）" >&2
     exit 1
   fi
 fi
@@ -129,7 +129,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
   fi
 else
   install -m 0755 "$SCRIPT_DIR/install.sh" "$PKG_DIR/install.sh"
-  OUTFILE="$OUT_DIR/${NAME}.tar.gz"
+  OUTFILE="$OUT_DIR/${NAME}.tgz"
   rm -f "$OUTFILE"
   tar -czf "$OUTFILE" -C "$STAGE" "$NAME"
 fi

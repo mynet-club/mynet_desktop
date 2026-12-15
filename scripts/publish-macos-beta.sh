@@ -37,9 +37,9 @@ if [ -z "$VERSION" ]; then
 fi
 
 case "$VERSION" in
-  v*-rc.*) ;;
+  v*-rc.*|v*-beta.*) ;;
   *)
-    echo "✗ beta.yml 仅接受 vX.Y.Z-rc.N 格式版本号，当前: $VERSION" >&2
+    echo "✗ beta.yml 仅接受 vX.Y.Z-beta.N 或 vX.Y.Z-rc.N 格式版本号，当前: $VERSION" >&2
     exit 2
     ;;
 esac
@@ -76,10 +76,10 @@ else
   echo "  ℹ 已指定 --skip-build，复用 $DIST_DIR 现有产物"
 fi
 
-F_AGENT="mynet_agent_darwin_${ARCH}_${VERSION}.tar.gz"
-F_LITE_TAR="mynet_lite_darwin_${ARCH}_${VERSION}.tar.gz"
-F_LITE_PKG="mynet_lite_darwin_${ARCH}_${VERSION}.pkg"
-F_DESKTOP_PKG="mynet_desktop_darwin_${ARCH}_${VERSION}.pkg"
+F_AGENT="mynet-cli_darwin_${ARCH}_${VERSION}.tgz"
+F_LITE_TAR="mynet-lite_darwin_${ARCH}_${VERSION}.tgz"
+F_LITE_PKG="mynet-lite_darwin_${ARCH}_${VERSION}.pkg"
+F_DESKTOP_PKG="mynet_darwin_${ARCH}_${VERSION}.pkg"
 
 for _f in "$F_AGENT" "$F_LITE_TAR" "$F_LITE_PKG" "$F_DESKTOP_PKG"; do
   if [ ! -f "$DIST_DIR/$_f" ]; then

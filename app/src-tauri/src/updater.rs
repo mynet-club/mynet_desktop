@@ -168,7 +168,7 @@ pub async fn check_and_prepare<R: Runtime>(
             let url = &update.download_url;
             if url.scheme() != "https"
                 || url.host_str() != Some("ctl.mynet.club")
-                || !url.path().starts_with("/d/mynet_desktop/")
+                || !url.path().starts_with("/d/mynet/")
             {
                 return Err("安装包地址不是 MyNet 官方下载源".into());
             }

@@ -1,9 +1,9 @@
-# 安装指南 — MyNet Agent（三平台）
+# 安装指南 — MyNet（三平台）
 
-> 产物由 `mynet_agent` 的 `make dist` 产出，安装器由 `mynet_desktop` 打包。
-> 命名 SSOT：`mynet_agent_{platform}_{arch}_{version}.{tgz|zip|exe|pkg|dmg}`。
+> 产物命名与平台矩阵 SSOT 见 [RELEASE_PACKAGING_SPEC_20261215.md](RELEASE_PACKAGING_SPEC_20261215.md)：
+> `{product}_{platform}_{arch}_{ver}.{ext}`，其中 `product` ∈ `{mynet, mynet-lite, mynet-cli}`；非 Windows 归档统一 `.tgz`，Windows 归档统一 `.zip`，桌面原生安装器为 `.pkg` / `.exe`。
 
-## 已定约定（2026-09-26 确认）
+## 已定约定
 
 | 项 | 约定 |
 |---|---|
@@ -11,8 +11,8 @@
 | **状态/配置** | `/opt/mynet` · Windows `%ProgramData%\MyNet` |
 | **默认网关** | `wss://gw.mynet.club`（安装时可改） |
 | **本机 API / 面板** | `http://127.0.0.1:8096/`（SSOT：`mynetd.DefaultLocalAPI`） |
-| **命名** | `mynet_agent_{platform}_{arch}_{v*}.{tgz\|zip\|exe\|pkg\|dmg}` |
-| **发行** | `ctl.mynet.club` 下载页（exe/dmg/pkg 已纳入 parseFilename） |
+| **命名** | `{mynet\|mynet-lite\|mynet-cli}_{platform}_{arch}_{v*}.{tgz\|zip\|exe\|pkg}` |
+| **发行** | `ctl.mynet.club` 下载页与 `/d/{product}/manifest.json` |
 | **图标** | MyNet logo（`mynet_ctl/public/images/icon.png`） |
 
 ---

@@ -26,7 +26,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://ctl.mynet.club/d/mynet_desktop/latest.json?channel=beta"
+        "https://ctl.mynet.club/d/mynet/latest.json?channel=beta"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI0QzZCRjRFMEI4REM2NjEKUldSaHhvMExUci9HdEpwVHkvcmV5WEVzQ2dPem1QOVNYekhEa0RkOCtGUDFGZVRmZVkzTmNzUksK"
     }

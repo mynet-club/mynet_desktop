@@ -24,11 +24,11 @@ fi
 
 for b in mynet mynetd; do
   src=""
-  for c in "$SCRIPT_DIR/dist/mynet_agent_"*/"$b"; do
+  for c in "$SCRIPT_DIR/dist/mynet-cli_"*/"$b" "$SCRIPT_DIR/dist/mynet_agent_"*/"$b"; do
     if [ -f "$c" ]; then src=$c; break; fi
   done
   if [ -z "$src" ]; then
-    echo "✗ 找不到 ${b}：${SCRIPT_DIR}/dist/mynet_agent_*/${b} 不存在" >&2
+    echo "✗ 找不到 ${b}：${SCRIPT_DIR}/dist/mynet-cli_*/${b} 不存在" >&2
     echo "  先在 mynet_agent 跑 \`make dist\`，或把产物放到该路径下" >&2
     exit 1
   fi

@@ -207,12 +207,12 @@ make_stage() {
   _dir="$1"
   rm -rf "$_dir"
   mkdir -p "$_dir"
-  printf 'artifact-a-content' > "$_dir/mynet_agent_darwin_arm64_v0.5.0-rc.6.tar.gz"
-  printf 'artifact-b-content' > "$_dir/mynet_lite_darwin_arm64_v0.5.0-rc.6.tar.gz"
-  _sa=$(sha256_of "$_dir/mynet_agent_darwin_arm64_v0.5.0-rc.6.tar.gz")
-  _sb=$(sha256_of "$_dir/mynet_lite_darwin_arm64_v0.5.0-rc.6.tar.gz")
-  printf 'v1:mock:%s  mynet_agent_darwin_arm64_v0.5.0-rc.6.tar.gz\n' "$_sa" > "$_dir/signatures.txt"
-  printf 'v1:mock:%s  mynet_lite_darwin_arm64_v0.5.0-rc.6.tar.gz\n' "$_sb" >> "$_dir/signatures.txt"
+  printf 'artifact-a-content' > "$_dir/mynet-cli_darwin_arm64_v0.5.0-rc.6.tgz"
+  printf 'artifact-b-content' > "$_dir/mynet-lite_darwin_arm64_v0.5.0-rc.6.tgz"
+  _sa=$(sha256_of "$_dir/mynet-cli_darwin_arm64_v0.5.0-rc.6.tgz")
+  _sb=$(sha256_of "$_dir/mynet-lite_darwin_arm64_v0.5.0-rc.6.tgz")
+  printf 'v1:mock:%s  mynet-cli_darwin_arm64_v0.5.0-rc.6.tgz\n' "$_sa" > "$_dir/signatures.txt"
+  printf 'v1:mock:%s  mynet-lite_darwin_arm64_v0.5.0-rc.6.tgz\n' "$_sb" >> "$_dir/signatures.txt"
 }
 
 run_publish() {
@@ -255,7 +255,7 @@ fi
 # GitHub preflight uses exactly the CTL-confirmed set, including both metadata files.
 contract="$SCRIPT_DIR/release_contract.py"
 cp "$CONF1" "$ST1/ctl_confirmed.tsv"
-for asset in "$ST1"/mynet_* "$ST1/signatures.txt"; do
+for asset in "$ST1"/mynet-* "$ST1/signatures.txt"; do
   printf '%s  %s\n' "$(sha256_of "$asset")" "$(basename "$asset")"
 done > "$ST1/checksums.txt"
 echo '[]' > "$T/gh.json"
@@ -283,7 +283,7 @@ for platform in darwin_arm64 windows_amd64; do
     darwin*) ext=pkg; suffix=app.tar.gz; source_file="$T/MyNet Desktop.app" ;;
     windows*) ext=exe; suffix=zip ;;
   esac
-  name="mynet_desktop_${platform}_v0.5.0-rc.6.$ext"
+  name="mynet_${platform}_v0.5.0-rc.6.$ext"
   file="$T/desktop/$name"
   printf 'installer' > "$file"
   [ "$ext" != exe ] || source_file="$file"
@@ -313,8 +313,8 @@ python3 - "$STATE1" "$STATE2" <<'PYTEST'
 import json, sys
 with open(sys.argv[1]) as f:
     data = json.load(f)
-del data["manifests"]["mynet_agent"]
-v = data["manifests"]["mynet_lite"]["versions"]["v0.5.0-rc.6"]
+del data["manifests"]["mynet-cli"]
+v = data["manifests"]["mynet-lite"]["versions"]["v0.5.0-rc.6"]
 item = v["artifacts"][0]
 item["sha256"] = v["checksums"][item["file"]] = "0" * 64
 with open(sys.argv[2], "w") as f:
@@ -340,7 +340,7 @@ for _m in get_timeout get_500 get_invalid_json empty_object bad_404 no_channel n
   fi
 done
 cat > "$STATE3" <<'JSON'
-{"manifests":{"mynet_agent":{"channel":"stable","versions":{"v0.5.0-rc.6":{"channel":"stable","checksums":{}}}}}}
+{"manifests":{"mynet-cli":{"channel":"stable","versions":{"v0.5.0-rc.6":{"channel":"stable","checksums":{}}}}}}
 JSON
 if ! run_publish "$ST3" "$STATE3" "$LOG3" "normal" "true" "$PUB" && [ "$(count_posts "$LOG3")" -eq 0 ]; then
   pass "D03 (channel_mismatch): 清单实际渠道与目标不符时停止且零上传"
@@ -388,7 +388,7 @@ cat > "$T/Fake.app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.5.0-rc.6</string></dict></plist>
 PLIST
 ST5="$T/stage5"; mkdir -p "$ST5"
-for _f in mynet_agent_linux_amd64_v0.5.0-rc.6.tar.gz mynet_lite_linux_amd64_v0.5.0-rc.6.tar.gz mynet_agent_linux_arm64_v0.5.0-rc.6.tar.gz mynet_lite_linux_arm64_v0.5.0-rc.6.tar.gz; do
+for _f in mynet-cli_linux_amd64_v0.5.0-rc.6.tgz mynet-lite_linux_amd64_v0.5.0-rc.6.tgz mynet-cli_linux_arm64_v0.5.0-rc.6.tgz mynet-lite_linux_arm64_v0.5.0-rc.6.tgz; do
   printf 'x' > "$ST5/$_f"
 done
 if sh "$VERIFY_VER" --version v0.5.0-rc.6 --repo-root "$FAKE_REPO" --app "$T/Fake.app" --stage "$ST5" --targets linux >/dev/null 2>&1; then
@@ -396,7 +396,7 @@ if sh "$VERIFY_VER" --version v0.5.0-rc.6 --repo-root "$FAKE_REPO" --app "$T/Fak
 else
   fail "D05a: 正常版本校验未通过"
 fi
-for bad in mynet_agent_linux_amd64_v0.5.0-rc.5.tar.gz mynet_lite_linux_x86_64_v0.5.0-rc.6.tar.gz mynet_desktop_linux_arm64_v0.5.0-rc.6.pkg; do
+for bad in mynet-cli_linux_amd64_v0.5.0-rc.5.tgz mynet-lite_linux_x86_64_v0.5.0-rc.6.tgz mynet_linux_arm64_v0.5.0-rc.6.pkg; do
   printf 'stale' > "$ST5/$bad"
   if sh "$VERIFY_VER" --version v0.5.0-rc.6 --repo-root "$FAKE_REPO" --stage "$ST5" --targets linux >/dev/null 2>&1; then
     fail "D05: accepted $bad"
@@ -410,7 +410,7 @@ else
   fail "D05b: Cargo.lock 版本不符未拦截"
 fi
 printf '[[package]]\nname = "mynet-desktop"\nversion = "0.5.0-rc.6"\n' > "$FAKE_REPO/app/src-tauri/Cargo.lock"
-rm -f "$ST5/mynet_lite_linux_amd64_v0.5.0-rc.6.tar.gz"
+rm -f "$ST5/mynet-lite_linux_amd64_v0.5.0-rc.6.tgz"
 if ! sh "$VERIFY_VER" --version v0.5.0-rc.6 --repo-root "$FAKE_REPO" --stage "$ST5" --targets linux >/dev/null 2>&1; then
   pass "D05c: 缺少任一预期产物时拒绝"
 else
@@ -431,14 +431,14 @@ if ! run_publish "$ST6" "$STATE6" "$LOG6" "normal" "false" "$T/nonexistent.pub" 
 else
   fail "D06a: 缺公钥未拦截"
 fi
-printf 'v1:mock:badbadbad  mynet_agent_darwin_arm64_v0.5.0-rc.6.tar.gz\n' > "$ST6/signatures.txt"
+printf 'v1:mock:badbadbad  mynet-cli_darwin_arm64_v0.5.0-rc.6.tgz\n' > "$ST6/signatures.txt"
 if ! run_publish "$ST6" "$STATE6" "$LOG6" "normal" "false" "$PUB" && [ "$(count_posts "$LOG6")" -eq 0 ]; then
   pass "D06b: 无效签名时拒绝且零上传"
 else
   fail "D06b: 无效签名未拦截"
 fi
 make_stage "$ST6"
-printf 'tampered' >> "$ST6/mynet_agent_darwin_arm64_v0.5.0-rc.6.tar.gz"
+printf 'tampered' >> "$ST6/mynet-cli_darwin_arm64_v0.5.0-rc.6.tgz"
 if ! run_publish "$ST6" "$STATE6" "$LOG6" "normal" "false" "$PUB" && [ "$(count_posts "$LOG6")" -eq 0 ]; then
   pass "D06c: 产物摘要变动时验签拒绝且零上传"
 else
