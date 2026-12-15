@@ -273,20 +273,21 @@ jobs:
           (cd mynet_agent && go build -o "$STAGE/.mynet_verifier" ./cmd/mynet)
           : > "$STAGE/signatures.txt"
           for f in "$STAGE"/mynet_* "$STAGE"/mynet-lite_* "$STAGE"/mynet-cli_*; do
+            [ -f "$f" ] || continue
             b=$(basename "$f")
             sig=$(awk -v f="$b" '$2==f {print $1; n++} END{if (n!=1) exit 1}' "$DIST/signatures.txt")
             printf '%s  %s\n' "$sig" "$b" >> "$STAGE/signatures.txt"
 
             case "$b" in
-              mynet-cli_*)   prod=mynet_agent ;;
-              mynet-lite_*)    prod=mynet_lite ;;
-              mynet_*) prod=mynet_desktop ;;
+              mynet-cli_*)  prod=mynet-cli ;;
+              mynet-lite_*) prod=mynet-lite ;;
+              mynet_*)      prod=mynet ;;
               *) echo "✗ 未知产物前缀: $b" >&2; exit 1 ;;
             esac
             rest=${b#"${prod}_"}
             case "$b" in
               *.tgz) rest=${rest%.tgz} ;;
-              *)        rest=${rest%.*} ;;
+              *)     rest=${rest%.*} ;;
             esac
             plat=${rest%%_*}
             tail=${rest#*_}
@@ -311,7 +312,7 @@ jobs:
             sh mynet_desktop/scripts/sign-release.sh tauri-sign "$out"
             test -s "$out.sig"
           done
-          (cd "$STAGE" && sha256sum mynet_* signatures.txt > checksums.txt)
+          (cd "$STAGE" && shopt -s nullglob && sha256sum mynet_* mynet-lite_* mynet-cli_* signatures.txt > checksums.txt)
           ls -lh "$STAGE"
           cat "$STAGE/checksums.txt"
 
