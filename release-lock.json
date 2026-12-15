@@ -2,14 +2,14 @@
   "schema": 1,
   "gnb": {
     "version": "1.6.9",
-    "ref": "675d9c2c979f2964225f2bdc2f0ce119e2496a70",
-    "commit": "675d9c2"
+    "ref": "cd2e97748273ca2d2eaf96cac3e3f09557a5be2e",
+    "commit": "cd2e977"
   },
   "utcd": {
-    "commit": "6e987c6e8a8c84afdef739d6d573a68df8140802",
+    "commit": "e42535b0c9021adf6605332326881e1879369864",
     "sha256": {
-      "darwin_arm64": "13e705446996b38bd72395355f95a71e79e52c4740910e838293fbbbc91577e0",
-      "windows_amd64": "9cd7c94b15d8a9f2f66c087e008f0e6b8a8ae447ccef9c3a15d00ab44e98d9fc"
+      "darwin_arm64": "eead45f711646ac74b7e5945b1c4b914b7f5ae23f3e6250eee763a4b1589cfe6",
+      "windows_amd64": "211fde7ad25afdec1f010707583eb34880aa129c82aad9418de5a3f17e82c4ea"
     }
   }
 }
