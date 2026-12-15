@@ -445,5 +445,30 @@ else
   fail "D06c: 产物摘要变动未拦截"
 fi
 
+# 模拟时间戳失败留下半成品，重试必须使用原输入，普通错误立即失败。
+cat > "$BIN/mock-sign" <<'MOCKSIGN'
+#!/bin/sh
+set -eu
+[ "$(cat "$1")" = original ]
+echo partial > "$2"
+if [ ! -f "$1.attempt" ]; then
+  touch "$1.attempt"
+  echo "Time-Stamp Protocol error: HTTP error" >&2
+  exit 1
+fi
+echo signed > "$2"
+MOCKSIGN
+chmod +x "$BIN/mock-sign"
+echo original > "$T/sample"
+chmod 755 "$T/sample"
+if python3 "$SCRIPT_DIR/sign-apple.py" "$BIN/mock-sign" "$T/sample" &&
+   [ "$(cat "$T/sample")" = signed ] && [ -x "$T/sample" ] &&
+   ! python3 "$SCRIPT_DIR/sign-apple.py" false "$T/sample" &&
+   [ "$(cat "$T/sample")" = signed ]; then
+  pass "Apple 时间戳重试保留输入和执行权限，普通签名失败不替换产物"
+else
+  fail "Apple 时间戳重试或失败保护异常"
+fi
+
 echo "release-publish 离线行为测试: ${PASS} 通过 / ${FAIL} 失败"
 [ "$FAIL" -eq 0 ]

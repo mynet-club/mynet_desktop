@@ -13,26 +13,17 @@ RCODESIGN_BIN="${RCODESIGN_BIN:-$(command -v rcodesign 2>/dev/null || ([ -x /usr
 MYNET_SIGN_KEY="${MYNET_SIGN_KEY:-/opt/secrets/mynet-release-signing/ed25519.key}"
 APPLE_NOTARIZE="${APPLE_NOTARIZE:-0}"
 
+sign_apple() {
+  python3 "$(dirname "$0")/sign-apple.py" "$RCODESIGN_BIN" sign \
+    --timestamp-url "${APPLE_TIMESTAMP_URL:-http://timestamp.apple.com/ts01}" "$@"
+}
+
 sign_one_macho() {
-  _f=$1
-  [ -f "$_f" ] || return 0
-  _tsa="${APPLE_TIMESTAMP_URL:-http://timestamp.apple.com/ts01}"
-  if [ "$_tsa" != "none" ]; then
-    if "$RCODESIGN_BIN" sign \
-      --pem-file "$APPLE_SIGN_DIR/devid.pem" \
-      --pem-file "$APPLE_SIGN_DIR/devid.key" \
-      --code-signature-flags runtime \
-      --timestamp-url "$_tsa" \
-      "$_f"; then
-      return 0
-    fi
-    echo "  ⚠ Apple 时间戳服务 ($_tsa) 访问失败，降级为无外部时间戳的 Developer ID 签名：$(basename "$_f")" >&2
-  fi
-  "$RCODESIGN_BIN" sign \
+  [ -f "$1" ] || return 0
+  sign_apple \
     --pem-file "$APPLE_SIGN_DIR/devid.pem" \
     --pem-file "$APPLE_SIGN_DIR/devid.key" \
-    --code-signature-flags runtime \
-    "$_f"
+    --code-signature-flags runtime "$1"
 }
 
 cmd_darwin_bin() {
@@ -69,13 +60,9 @@ cmd_darwin_pkg() {
     return 0
   fi
   echo "▸ rcodesign 签名 .pkg：$(basename "$_pkg")"
-  _signed="${_pkg}.signed"
-  "$RCODESIGN_BIN" sign \
+  sign_apple \
     --pem-file "$APPLE_SIGN_DIR/devid-installer.pem" \
-    --pem-file "$APPLE_SIGN_DIR/devid-installer.key" \
-    --timestamp-url http://timestamp.apple.com/ts01 \
-    "$_pkg" "$_signed"
-  mv "$_signed" "$_pkg"
+    --pem-file "$APPLE_SIGN_DIR/devid-installer.key" "$_pkg"
 
   if [ "$APPLE_NOTARIZE" = "1" ] && [ -f "$APPLE_SIGN_DIR/asc-key.json" ]; then
     echo "▸ 提交 Apple 公证并装订票据：$(basename "$_pkg")"
