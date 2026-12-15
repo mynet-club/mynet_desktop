@@ -43,7 +43,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           update="updater-mynet_darwin_arm64_$version.pkg.app.tar.gz"
           jq -e '.assets | length == 8' draft.json
-          for f in "$update" "$update.sig" checksums.txt signatures.txt mynet_{agent,lite}_darwin_arm64_$version.tgz mynet_{lite,desktop}_darwin_arm64_$version.pkg; do
+          for f in "$update" "$update.sig" checksums.txt signatures.txt mynet-cli_darwin_arm64_$version.tgz mynet-lite_darwin_arm64_$version.tgz mynet-lite_darwin_arm64_$version.pkg mynet_darwin_arm64_$version.pkg; do
             asset=$(jq -er --arg f "$f" '.assets[]|select(.name==$f)|.id' draft.json)
             gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$f"
           done
@@ -64,7 +64,7 @@ jobs:
                 --platform darwin --arch arm64 --file "$f" --sig "$sig"
             fi
           done
-          # 解包校验变体：mynet_lite 必须含 -tags=embed，mynet_agent 必须不含 embed
+          # 解包校验变体：mynet-lite 必须含 -tags=embed，mynet-cli 必须不含 embed
           check_tar_variant() {
             local tarfile=$1 want_embed=$2
             local dir

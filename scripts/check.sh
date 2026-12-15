@@ -508,6 +508,17 @@ lint_installer_sources() {
 }
 
 lint_release_workflow() {
+  # Compare the four files produced by the macOS publisher with the draft download list.
+  _published=$(sed -n 's/^F_[A-Z_]*="\(.*\)"$/\1/p' "$ROOT/scripts/publish-macos-beta.sh" |
+    sed 's/[$]{ARCH}/arm64/g;s/[$]{VERSION}/VERSION/g' | sort)
+  _downloaded=$(awk '/for f in .*checksums.txt signatures.txt/ {
+    for (i=1; i<=NF; i++) if ($i ~ /^mynet/) print $i
+  }' "$ROOT/.github/workflows/beta.yml" | sed 's/[$]version/VERSION/g;s/;$//' | sort)
+  if [ "$(printf '%s\n' "$_published" | sort -u | wc -l)" -eq 4 ] && [ "$_published" = "$_downloaded" ]; then
+    ok "macOS Beta 的四个上传与下载文件名一致"
+  else
+    bad "publish-macos-beta.sh 与 beta.yml 产物清单不一致"
+  fi
   echo "▸ lint · release.yml 发布一致性（D01–D06 辅助静态检查）"
   _wf="$ROOT/.github/workflows/release.yml"
   [ -f "$_wf" ] || { bad "缺 .github/workflows/release.yml"; return; }
