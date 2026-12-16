@@ -6,10 +6,10 @@
     "commit": "cd2e977"
   },
   "utcd": {
-    "commit": "e42535b0c9021adf6605332326881e1879369864",
+    "commit": "be30a6c7232f90909dc37728f4417a92d42685ba",
     "sha256": {
-      "darwin_arm64": "eead45f711646ac74b7e5945b1c4b914b7f5ae23f3e6250eee763a4b1589cfe6",
-      "windows_amd64": "211fde7ad25afdec1f010707583eb34880aa129c82aad9418de5a3f17e82c4ea"
+      "darwin_arm64": "04250f0f8d41d65a596cd761ff7392902c80919b3e48d197ca4ae56866430ffd",
+      "windows_amd64": "c7c55466e02e0797fca332f3bfa98c29ec4d9a03b501931f52457d209a360bc3"
     }
   }
 }

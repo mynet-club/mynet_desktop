@@ -123,6 +123,17 @@ fn sync_tray_label<R: Runtime>(item: Option<&MenuItem<R>>, snap: &DesktopUpdateS
     }
 }
 
+fn update_endpoint(base: &str, channel: &str) -> Result<tauri::Url, String> {
+    let channel = channel.trim().to_ascii_lowercase();
+    if !matches!(channel.as_str(), "stable" | "beta" | "dev") {
+        return Err("本机升级渠道无效，请检查升级设置".to_string());
+    }
+    let mut url = tauri::Url::parse(base).map_err(|e| e.to_string())?;
+    url.set_query(None);
+    url.query_pairs_mut().append_pair("channel", &channel);
+    Ok(url)
+}
+
 /// 检查并静默下载已签名的 Desktop 更新包（不打断当前会话，下载完成后提示重启生效）。
 pub async fn check_and_prepare<R: Runtime>(
     app: &AppHandle<R>,
@@ -142,8 +153,25 @@ pub async fn check_and_prepare<R: Runtime>(
     sync_tray_label(tray_item, &snap);
 
     let result: Result<DesktopUpdateSnapshot, String> = async {
+        // Resolve the same daemon policy used by MCP before fetching the release manifest.
+        let api = app.state::<crate::AppState>().api.clone();
+        let status = tauri::async_runtime::spawn_blocking(move || api.get_upgrade_status())
+            .await
+            .map_err(|e| e.to_string())??;
+        let base = app
+            .config()
+            .plugins
+            .0
+            .get("updater")
+            .and_then(|cfg| cfg.pointer("/endpoints/0"))
+            .and_then(|url| url.as_str())
+            .ok_or("缺少桌面更新地址")?;
+        let endpoint = update_endpoint(base, &status.channel)?;
         let updater = app
-            .updater()
+            .updater_builder()
+            .endpoints(vec![endpoint])
+            .map_err(|e| e.to_string())?
+            .build()
             .map_err(|e| format!("初始化更新器失败: {e}"))?;
         let maybe_update = updater
             .check()
@@ -296,6 +324,17 @@ pub fn spawn_background_updater<R: Runtime>(app: AppHandle<R>, tray_item: MenuIt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoint_uses_only_the_current_channel() {
+        let base = "https://ctl.mynet.club/d/mynet/latest.json?channel=beta";
+        for ch in ["stable", "beta", "dev"] {
+            let url = update_endpoint(base, ch).unwrap();
+            assert_eq!(url.query().unwrap(), format!("channel={ch}"));
+        }
+        assert!(update_endpoint(base, "").is_err());
+        assert!(update_endpoint(base, "other").is_err());
+    }
 
     #[test]
     fn tray_labels_cover_all_phases() {
