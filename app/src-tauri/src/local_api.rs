@@ -787,24 +787,47 @@ impl LocalApiClient {
     }
 
     pub fn probe_payload(&self) -> ProbePayload {
-        let outcome = self.probe_node_status();
-        let (node_state, process_up, overlay_ip) = match &outcome {
-            ProbeOutcome::NodeFact(f) => (
-                Some(f.raw_state.clone()),
-                Some(f.process_up),
-                f.overlay_ip.clone(),
-            ),
-            _ => (None, None, None),
+        // Cold start must not wait for the CLI and its network interface probes.
+        let response = self
+            .probe_client
+            .get(self.route_url("/api/v1/status"))
+            // Windows may take just over two seconds to report a refused loopback connection.
+            .timeout(Duration::from_secs(4))
+            .header(ORIGIN, self.origin())
+            .send();
+        let (ready, kind, summary) = match response {
+            Err(e) if e.is_connect() && !e.is_timeout() => {
+                (false, "service_down", "无法连接本机 MyNet 服务")
+            }
+            Err(_) => (false, "invalid_response", "本机服务探测超时或通信失败"),
+            Ok(resp) => {
+                let ok = resp.status() == StatusCode::OK;
+                let mut body = Vec::new();
+                let valid = ok
+                    && resp
+                        .take((MAX_STATUS_BODY_BYTES + 1) as u64)
+                        .read_to_end(&mut body)
+                        .is_ok()
+                    && body.len() <= MAX_STATUS_BODY_BYTES
+                    && serde_json::from_slice::<serde_json::Value>(&body)
+                        .map(|v| v["success"] == true && v["data"]["daemon"] == "mynetd")
+                        .unwrap_or(false);
+                if valid {
+                    (true, "ready", "本机 MyNet 服务已启动")
+                } else {
+                    (false, "invalid_response", "本机服务响应异常")
+                }
+            }
         };
         ProbePayload {
-            ready: outcome.is_ready_for_gui(),
-            kind: outcome.kind_str().to_string(),
-            summary: outcome.summary(),
+            ready,
+            kind: kind.to_string(),
+            summary: summary.to_string(),
             api_base: self.base.clone(),
             gui_url: self.gui_url(),
-            node_state,
-            process_up,
-            overlay_ip,
+            node_state: None,
+            process_up: None,
+            overlay_ip: None,
         }
     }
 
@@ -1109,6 +1132,24 @@ mod tests {
     }
 
     #[test]
+    fn cold_start_only_checks_daemon_identity() {
+        for (body, expected) in [
+            (r#"{"success":true,"data":{"daemon":"mynetd"}}"#, true),
+            (r#"{"success":true,"data":{"daemon":"other"}}"#, false),
+            (r#"{"success":false,"data":{"daemon":"mynetd"}}"#, false),
+            ("not json", false),
+        ] {
+            let (addr, requests) = spawn_test_server("200 OK", body);
+            let result = LocalApiClient::new(addr).probe_payload();
+            assert_eq!(result.ready, expected);
+            assert_ne!(result.kind, "service_down");
+            let calls = requests.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert!(calls[0].request_line.starts_with("GET /api/v1/status "));
+        }
+    }
+
+    #[test]
     fn probe_service_down_when_port_closed() {
         let bind_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let listener = TcpListener::bind(bind_addr).unwrap();
@@ -1116,6 +1157,7 @@ mod tests {
         drop(listener);
 
         let client = LocalApiClient::new(addr);
+        assert_eq!(client.probe_payload().kind, "service_down");
         let outcome = client.probe_node_status();
         assert_eq!(outcome, ProbeOutcome::ServiceDown);
         assert!(!outcome.is_ready_for_gui());

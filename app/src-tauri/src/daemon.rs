@@ -1,4 +1,5 @@
-use crate::local_api::{LocalApiClient, ProbeOutcome};
+use crate::local_api::LocalApiClient;
+#[cfg(target_os = "macos")]
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,12 +13,12 @@ static STARTING: AtomicBool = AtomicBool::new(false);
 
 fn wait_until_up(api: &LocalApiClient, rounds: usize) -> bool {
     for _ in 0..rounds {
-        if !matches!(api.probe_node_status(), ProbeOutcome::ServiceDown) {
+        if api.probe_payload().ready {
             return true;
         }
         thread::sleep(WAIT_STEP);
     }
-    !matches!(api.probe_node_status(), ProbeOutcome::ServiceDown)
+    api.probe_payload().ready
 }
 
 /// 尝试通过系统服务管理器拉起本机 mynetd（对齐 mynet_tray ensureDaemon，例外部署 E12）。
@@ -26,8 +27,13 @@ fn wait_until_up(api: &LocalApiClient, rounds: usize) -> bool {
 /// - 若已有拉起动作在途，仅等待就绪不重复弹授权框；
 /// - 拉起后轮询 8096 最多 4.5s，就绪返回 `Ok(true)`。
 pub fn ensure_mynetd_running(api: &LocalApiClient) -> Result<bool, String> {
-    if !matches!(api.probe_node_status(), ProbeOutcome::ServiceDown) {
-        return Ok(false);
+    let probe = api.probe_payload();
+    if probe.kind != "service_down" {
+        return if probe.ready {
+            Ok(false)
+        } else {
+            Err(probe.summary)
+        };
     }
 
     if STARTING
@@ -100,7 +106,10 @@ fn start_platform_service(api: &LocalApiClient) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn start_platform_service(api: &LocalApiClient) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
     let ok = Command::new("sc.exe")
+        .creation_flags(CREATE_NO_WINDOW)
         .args(["start", "mynetd"])
         .status()
         .map(|s| s.success())
@@ -111,15 +120,16 @@ fn start_platform_service(api: &LocalApiClient) -> Result<(), String> {
 
     // 普通用户启动时通过 UAC 提权执行 sc.exe start mynetd
     let status = Command::new("powershell")
+        .creation_flags(CREATE_NO_WINDOW)
         .args([
             "-NoProfile",
             "-Command",
-            "Start-Process sc.exe -ArgumentList 'start mynetd' -Verb RunAs -WindowStyle Hidden -Wait",
+            "$ErrorActionPreference = 'Stop'; $p = Start-Process sc.exe -ArgumentList 'start mynetd' -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode",
         ])
         .status()
         .map_err(|e| format!("无法调用系统服务管理器启动 mynetd：{e}"))?;
 
-    if !status.success() {
+    if !status.success() && !api.probe_payload().ready {
         return Err("未能启动 Windows 服务 mynetd，请确认已安装并同意管理员授权。".to_string());
     }
     Ok(())
