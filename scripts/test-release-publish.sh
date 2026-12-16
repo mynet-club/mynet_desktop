@@ -69,7 +69,7 @@ while i < len(args):
 with open(state_file, "r", encoding="utf-8") as f:
     state = json.load(f)
 
-method = "POST" if "/api/v2/releases" in (url or "") else "GET"
+method = "POST" if ("/api/v2/releases" in (url or "") or "/api/v2/release-manifests" in (url or "")) else "GET"
 with open(log_file, "a", encoding="utf-8") as lf:
     lf.write(json.dumps({
         "method": method,
@@ -105,6 +105,14 @@ if method == "GET":
         sys.exit(0)
     if mode == "post_then_get_fail" and state.get("post_attempts", 0) > 0:
         sys.exit(28)
+    if "/release-manifest.json" in (url or ""):
+        ver_key = url.split("/releases/")[1].split("/")[0]
+        saved = state.get("release_manifests", {}).get(ver_key)
+        if saved is None:
+            respond(404, json.dumps({"message": "Not found"}))
+        else:
+            respond(200, saved)
+        sys.exit(0)
     # Extract product from /d/<prod>/manifest.json
     prod = url.split("/d/")[1].split("/")[0]
     manifest = state.get("manifests", {}).get(prod)
@@ -114,8 +122,18 @@ if method == "GET":
         respond(200, json.dumps(manifest))
     sys.exit(0)
 
-# POST /api/v2/releases
+# POST /api/v2/release-manifests
 import hashlib
+if "/api/v2/release-manifests" in (url or ""):
+    mpath = form_fields["manifest"][1:]
+    raw = open(mpath, "r", encoding="utf-8").read()
+    state.setdefault("release_manifests", {})[form_fields["version"]] = raw
+    with open(state_file, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    respond(201, json.dumps({"ok": True}))
+    sys.exit(0)
+
+# POST /api/v2/releases
 state["post_attempts"] = state.get("post_attempts", 0) + 1
 prod = form_fields["product"]
 ver = form_fields["version"]
@@ -132,6 +150,9 @@ def register():
     if "tauri_updater_file" in form_fields:
         with open(form_fields["tauri_updater_file"][1:], "rb") as stream:
             item["updater_sha256"] = hashlib.sha256(stream.read()).hexdigest()
+        item["updater_signature"] = form_fields["tauri_updater_signature"]
+    elif "tauri_updater_signature" in form_fields:
+        item["updater_sha256"] = fsha
         item["updater_signature"] = form_fields["tauri_updater_signature"]
     v.setdefault("artifacts", []).append(item)
 
@@ -177,7 +198,7 @@ cat > "$BIN/mock-verifier" <<'MOCKVER'
 #!/usr/bin/env python3
 import hashlib, os, sys
 args = sys.argv[1:]
-if len(args) < 2 or args[0] != "release-sign" or args[1] != "verify-artifact":
+if len(args) < 2 or args[0] != "release-sign" or args[1] not in ("verify-artifact", "verify-file"):
     sys.exit(2)
 kv = {}
 i = 2
@@ -276,28 +297,33 @@ else
   fail "D01c: GitHub digest preflight"
 fi
 
-mkdir "$T/desktop" "$T/MyNet Desktop.app"
-printf 'shell' > "$T/MyNet Desktop.app/app"
+mkdir -p "$T/desktop/updater"
+# macOS .pkg 整包直接 minisign（无独立 .app.tar.gz），Windows .exe 保持 updater.zip
 for platform in darwin_arm64 windows_amd64; do
   case "$platform" in
-    darwin*) ext=pkg; suffix=app.tar.gz; source_file="$T/MyNet Desktop.app" ;;
-    windows*) ext=exe; suffix=zip ;;
+    darwin*) ext=pkg ;;
+    windows*) ext=exe ;;
   esac
   name="mynet_${platform}_v0.5.0-rc.6.$ext"
   file="$T/desktop/$name"
-  printf 'installer' > "$file"
-  [ "$ext" != exe ] || source_file="$file"
+  printf 'installer-%s' "$platform" > "$file"
   printf 'v1:mock:%s  %s\n' "$(sha256_of "$file")" "$name" >> "$T/desktop/signatures.txt"
-  archive="$T/desktop/updater/$name.$suffix"
-  python3 "$contract" package "$source_file" "$archive"
-  echo VGF1cmk= > "$archive.sig"
+  if [ "$ext" = pkg ]; then
+    echo VGF1cmk= > "$T/desktop/updater/$name.sig"
+  else
+    archive="$T/desktop/updater/$name.zip"
+    python3 "$contract" package "$file" "$archive"
+    echo VGF1cmk= > "$archive.sig"
+  fi
 done
+printf '{"schema":2,"product_version":"v0.5.0-rc.6","channel":"beta"}\n' > "$T/desktop/release-manifest.json"
+printf 'v1:mock:%s\n' "$(sha256_of "$T/desktop/release-manifest.json")" > "$T/desktop/release-manifest.json.sig"
 echo '{}' > "$T/update.json"
-if run_publish "$T/desktop" "$T/update.json" "$T/update.log" normal && [ "$(count_posts "$T/update.log")" -eq 2 ] &&
-  run_publish "$T/desktop" "$T/update.json" "$T/update.log" normal && [ "$(count_posts "$T/update.log")" -eq 0 ]; then
-  pass "U02: separate Windows and macOS updater archive upload and readback"
+if run_publish "$T/desktop" "$T/update.json" "$T/update.log" normal && [ "$(count_posts "$T/update.log")" -eq 3 ] &&
+  run_publish "$T/desktop" "$T/update.json" "$T/update.log" normal && [ "$(count_posts "$T/update.log")" -eq 1 ]; then
+  pass "U02: macOS .pkg self-updater + Windows updater.zip + release-manifest.json upload & readback"
 else
-  fail "U02: updater upload or resume"
+  fail "U02: updater or release-manifest upload/readback"
 fi
 printf invalid >> "$archive"
 if ! run_publish "$T/desktop" "$T/update.json" "$T/update.log" normal && [ "$(count_posts "$T/update.log")" -eq 0 ]; then

@@ -1,5 +1,12 @@
 {
-  "schema": 1,
+  "schema": 2,
+  "product_version": "v0.5.0-rc.12",
+  "agent": {
+    "commit": "2f10b7781a64aa70cb5e83fe1ae929b1d2b3126a"
+  },
+  "gui": {
+    "commit": "713af408b055bc44b8e3c59ed0f726cdb663c6ae"
+  },
   "gnb": {
     "version": "1.6.9",
     "ref": "cd2e97748273ca2d2eaf96cac3e3f09557a5be2e",
@@ -11,5 +18,10 @@
       "darwin_arm64": "04250f0f8d41d65a596cd761ff7392902c80919b3e48d197ca4ae56866430ffd",
       "windows_amd64": "c7c55466e02e0797fca332f3bfa98c29ec4d9a03b501931f52457d209a360bc3"
     }
+  },
+  "tips_kb": {
+    "version": "v20261216.1",
+    "sha256": "a68b8bc887c71ab2ec687b9ece861c9ecbd0ee657d01c898937a56289bdd043d",
+    "source_path": "/d/kb/tips-kb.json"
   }
 }

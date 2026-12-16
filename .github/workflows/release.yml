@@ -1,12 +1,13 @@
 name: Release Installers (Self-Hosted)
 
 # 统一发布流水线（100% 跑在 192.168.100.20 self-hosted runner，不依赖 GitHub-hosted macos-14）：
-#   - 在 192.168.100.20 (mynet-build) 上直接完成：
-#       解析版本与渠道（含 - 强制 beta，正式 tag 走 stable）→
-#       拉取四仓源码 → 复用预置 macOS MyNet Desktop.app（如需打 darwin Desktop）→
-#       执行 scripts/release.sh 编译打包 →
-#       强制解包校验 embed/slim 变体门禁 → Ed25519 签名与真实验签 →
-#       幂等上传 CTL (/api/v2/releases) → 发布 GitHub Release
+#   - 强制 release-lock.json (schema 2) 全量 pin 门禁（tag 发布禁止任何 override 或 main 漂移）
+#   - 拉取四仓源码并逐仓核对 HEAD == release-lock.json
+#   - 拉取并校验 tips-kb.json（版本 + sha256 与 release-lock.json 一致）
+#   - 执行 scripts/release.sh 编译打包 → 强制解包校验 embed/slim 变体门禁
+#   - macOS .pkg 直接 Tauri minisign（不再上传单壳 .app.tar.gz）
+#   - 生成并 Ed25519 签名 release-manifest.json（全组件全平台 sha256）
+#   - 幂等上传 CTL (/api/v2/releases + /api/v2/release-manifests) → 发布 GitHub Release
 
 on:
   push:
@@ -15,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "产物版本号（须以 v 开头，如 v0.5.0-rc.6 或 v0.5.0）"
+        description: "产物版本号（须以 v 开头，如 v0.5.0-rc.13 或 v0.5.0）"
         required: true
       targets:
         description: "构建目标平台"
@@ -28,7 +29,7 @@ on:
           - linux
           - all
       channel:
-        description: "发布渠道（auto: 含 - 自动 beta，正式版 stable）"
+        description: "发布渠道（auto: 含 - 自动 beta，正式版 stable；仅 dev 允许覆盖 ref）"
         required: false
         type: choice
         default: "auto"
@@ -36,16 +37,17 @@ on:
           - auto
           - beta
           - stable
+          - dev
       agent_ref:
-        description: "mynet_agent 的 git ref（默认 main）"
+        description: "mynet_agent 覆盖 ref（留空走 release-lock.json；仅 dev 渠道允许覆盖）"
         required: false
-        default: "main"
+        default: ""
       gui_ref:
-        description: "mynet_gui 的 git ref（默认 main）"
+        description: "mynet_gui 覆盖 ref（留空走 release-lock.json；仅 dev 渠道允许覆盖）"
         required: false
-        default: "main"
+        default: ""
       gnb_ref:
-        description: "mynet_gnb 的 git ref（默认 release-lock.json）"
+        description: "mynet_gnb 覆盖 ref（留空走 release-lock.json；仅 dev 渠道允许覆盖）"
         required: false
         default: ""
       skip_existing:
@@ -89,34 +91,63 @@ jobs:
         with:
           path: mynet_desktop
 
-      - name: Resolve release parameters
+      - name: Resolve release parameters & enforce release-lock.json (schema 2)
         id: r
         env:
           VER: ${{ inputs.version }}
           TARGETS: ${{ inputs.targets }}
           CH_IN: ${{ inputs.channel }}
-          AGENT_REF: ${{ inputs.agent_ref }}
-          GUI_REF: ${{ inputs.gui_ref }}
-          GNB_REF: ${{ inputs.gnb_ref }}
+          AGENT_REF_IN: ${{ inputs.agent_ref }}
+          GUI_REF_IN: ${{ inputs.gui_ref }}
+          GNB_REF_IN: ${{ inputs.gnb_ref }}
         run: |
           set -euo pipefail
+          LOCK_FILE="$GITHUB_WORKSPACE/mynet_desktop/release-lock.json"
+          test -f "$LOCK_FILE" || { echo "✗ 缺少 release-lock.json" >&2; exit 1; }
+
+          LOCK_AGENT=$(jq -er '.agent.commit' "$LOCK_FILE")
+          LOCK_GUI=$(jq -er '.gui.commit' "$LOCK_FILE")
+          LOCK_GNB=$(jq -er '.gnb.ref' "$LOCK_FILE")
+          LOCK_KB_VER=$(jq -er '.tips_kb.version' "$LOCK_FILE")
+          LOCK_KB_SHA=$(jq -er '.tips_kb.sha256' "$LOCK_FILE")
+
+          STRICT_LOCK="true"
           if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]; then
             VER="${GITHUB_REF_NAME}"
             TARGETS="all"
             CH_IN="auto"
-            AGENT_REF="main"
-            GUI_REF="main"
-            GNB_REF=""
-          fi
+            AGENT_REF="$LOCK_AGENT"
+            GUI_REF="$LOCK_GUI"
+            GNB_REF="$LOCK_GNB"
+          else
+            IS_PRERELEASE_TMP=0
+            case "$VER" in *-*) IS_PRERELEASE_TMP=1 ;; esac
+            if [ "$CH_IN" = "auto" ]; then
+              if [ "$IS_PRERELEASE_TMP" -eq 1 ]; then CH_RESOLVED="beta"; else CH_RESOLVED="stable"; fi
+            else
+              CH_RESOLVED="$CH_IN"
+            fi
 
-          # 未显式指定 gnb_ref 时，优先从 release-lock.json 读取锁定值（避免默认抓 main 漂移）
-          if [ -z "$GNB_REF" ] && [ -f "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json" ]; then
-            GNB_REF=$(jq -r '.gnb.ref // .gnb.commit // empty' "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json" || true)
+            HAS_OVERRIDE=0
+            if [ -n "$AGENT_REF_IN" ] || [ -n "$GUI_REF_IN" ] || [ -n "$GNB_REF_IN" ]; then
+              HAS_OVERRIDE=1
+            fi
+            if [ "$HAS_OVERRIDE" -eq 1 ] && [ "$CH_RESOLVED" != "dev" ]; then
+              echo "✗ 非 dev 渠道（channel=$CH_RESOLVED）禁止覆盖 release-lock.json 中的 agent_ref/gui_ref/gnb_ref" >&2
+              exit 1
+            fi
+            if [ "$HAS_OVERRIDE" -eq 1 ]; then
+              STRICT_LOCK="false"
+            fi
+
+            AGENT_REF="${AGENT_REF_IN:-$LOCK_AGENT}"
+            GUI_REF="${GUI_REF_IN:-$LOCK_GUI}"
+            GNB_REF="${GNB_REF_IN:-$LOCK_GNB}"
           fi
 
           [[ "$VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || exit 1
           for ref in "$AGENT_REF" "$GUI_REF" "$GNB_REF"; do
-            [[ "$ref" != *$'\n'* && "$ref" != *$'\r'* ]] || exit 1
+            [[ -n "$ref" && "$ref" != *$'\n'* && "$ref" != *$'\r'* ]] || exit 1
           done
 
           IS_PRERELEASE=0
@@ -150,12 +181,15 @@ jobs:
             echo "is_stable=$IS_STABLE"
             echo "targets=$TARGETS"
             echo "build_darwin=$BUILD_DARWIN"
-            echo "agent_ref=${AGENT_REF:-main}"
-            echo "gui_ref=${GUI_REF:-main}"
-            echo "gnb_ref=${GNB_REF:-main}"
+            echo "strict_lock=$STRICT_LOCK"
+            echo "agent_ref=$AGENT_REF"
+            echo "gui_ref=$GUI_REF"
+            echo "gnb_ref=$GNB_REF"
+            echo "tips_kb_version=$LOCK_KB_VER"
+            echo "tips_kb_sha256=$LOCK_KB_SHA"
           } >> "$GITHUB_OUTPUT"
 
-          echo "▸ version=$VER channel=$CHANNEL is_stable=$IS_STABLE targets=$TARGETS"
+          echo "▸ version=$VER channel=$CHANNEL is_stable=$IS_STABLE targets=$TARGETS strict_lock=$STRICT_LOCK"
 
       - name: Clean workspace dist
         run: rm -rf "$GITHUB_WORKSPACE/mynet_desktop/dist" "$GITHUB_WORKSPACE/stage"
@@ -181,6 +215,26 @@ jobs:
           ref: ${{ steps.r.outputs.gnb_ref }}
           path: mynet_gnb
 
+      - name: Fetch and verify pinned tips-kb.json baseline
+        env:
+          KB_VER: ${{ steps.r.outputs.tips_kb_version }}
+          KB_SHA: ${{ steps.r.outputs.tips_kb_sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/stage"
+          KB_OUT="$GITHUB_WORKSPACE/stage/tips-kb.json"
+          if ! curl --http1.1 --connect-timeout 30 --max-time 60 -fsSL \
+            "$CTL_URL/d/kb/releases/${KB_VER}/tips-kb.json" -o "$KB_OUT"; then
+            curl --http1.1 --connect-timeout 30 --max-time 60 -fsSL \
+              "$CTL_URL/d/kb/tips-kb.json?version=${KB_VER}" -o "$KB_OUT"
+          fi
+          ACTUAL_SHA=$(sha256sum "$KB_OUT" | awk '{print $1}')
+          if [ "$ACTUAL_SHA" != "$KB_SHA" ]; then
+            echo "✗ tips-kb.json sha256 不一致: actual=$ACTUAL_SHA lock=$KB_SHA" >&2
+            exit 1
+          fi
+          echo "✓ tips-kb.json 基线校验通过: $KB_VER ($ACTUAL_SHA)"
+
       - name: Stage prebuilt MyNet Desktop.app (darwin)
         if: steps.r.outputs.build_darwin == 'true'
         run: |
@@ -197,17 +251,30 @@ jobs:
           chmod +x "$DST/Contents/MacOS/"*
           ls -la "$DST/Contents/MacOS/"
 
-      - name: Verify release version consistency (D05)
+      - name: Verify release version & release-lock.json HEAD consistency (D05)
         run: |
           set -euo pipefail
           APP_ARG=""
           if [ "${{ steps.r.outputs.build_darwin }}" = "true" ]; then
             APP_ARG="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
           fi
-          sh "$GITHUB_WORKSPACE/mynet_desktop/scripts/verify-release-versions.sh" \
-            --version "${{ steps.r.outputs.version }}" \
-            --repo-root "$GITHUB_WORKSPACE/mynet_desktop" \
-            ${APP_ARG:+--app "$APP_ARG"}
+          LOCK_ARGS=""
+          if [ "${{ steps.r.outputs.strict_lock }}" = "true" ]; then
+            sh "$GITHUB_WORKSPACE/mynet_desktop/scripts/verify-release-versions.sh" \
+              --version "${{ steps.r.outputs.version }}" \
+              --repo-root "$GITHUB_WORKSPACE/mynet_desktop" \
+              ${APP_ARG:+--app "$APP_ARG"} \
+              --lock "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json" \
+              --agent-dir "$GITHUB_WORKSPACE/mynet_agent" \
+              --gui-dir "$GITHUB_WORKSPACE/mynet_gui" \
+              --gnb-dir "$GITHUB_WORKSPACE/mynet_gnb" \
+              --tips-kb "$GITHUB_WORKSPACE/stage/tips-kb.json"
+          else
+            sh "$GITHUB_WORKSPACE/mynet_desktop/scripts/verify-release-versions.sh" \
+              --version "${{ steps.r.outputs.version }}" \
+              --repo-root "$GITHUB_WORKSPACE/mynet_desktop" \
+              ${APP_ARG:+--app "$APP_ARG"}
+          fi
 
       - name: Build mynet_gui (.env.embed)
         working-directory: mynet_gui
@@ -225,6 +292,7 @@ jobs:
         env:
           VER: ${{ steps.r.outputs.version }}
           TARGETS: ${{ steps.r.outputs.targets }}
+          TIPS_KB_BASELINE: ${{ github.workspace }}/stage/tips-kb.json
         run: |
           set -euo pipefail
           test -f "$MYNET_SIGN_KEY" || { echo "✗ 缺少签名私钥: $MYNET_SIGN_KEY" >&2; exit 1; }
@@ -237,15 +305,16 @@ jobs:
           fi
           GNB_LOCK_STRICT=1 sh scripts/release.sh --target "$TARGETS" --version "$VER" --skip-gui
 
-      - name: Stage versioned artifacts & verify Ed25519 signatures
+      - name: Stage versioned artifacts, sign updaters & generate signed release-manifest.json
         env:
           VER: ${{ steps.r.outputs.version }}
+          CHANNEL: ${{ steps.r.outputs.channel }}
           TARGETS: ${{ steps.r.outputs.targets }}
         run: |
           set -euo pipefail
           STAGE="$GITHUB_WORKSPACE/stage"
           DIST="$GITHUB_WORKSPACE/mynet_desktop/dist"
-          mkdir -p "$STAGE"
+          mkdir -p "$STAGE" "$STAGE/updater"
 
           found=0
           for f in \
@@ -297,26 +366,72 @@ jobs:
               --product "$prod" --version "$VER" \
               --platform "$plat" --arch "$arch" --file "$f" --sig "$sig"
           done
-          rm -f "$STAGE/.mynet_verifier"
 
+          # macOS .pkg 直接 Tauri minisign（整包主路径）；Windows .exe 打包 updater.zip 并 minisign
           for file in "$STAGE"/mynet_*; do
             [ -f "$file" ] || continue
+            b=$(basename "$file")
             case "$file" in
-              *.pkg) src="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
-                     out="$STAGE/updater/$(basename "$file").app.tar.gz" ;;
-              *.exe) src="$file"; out="$STAGE/updater/$(basename "$file").zip" ;;
+              *.pkg)
+                rm -f "$file.sig" "$STAGE/updater/$b.sig"
+                sh mynet_desktop/scripts/sign-release.sh tauri-sign "$file"
+                mv "$file.sig" "$STAGE/updater/$b.sig"
+                test -s "$STAGE/updater/$b.sig"
+                ;;
+              *.exe)
+                out="$STAGE/updater/$b.zip"
+                python3 mynet_desktop/scripts/release_contract.py package "$file" "$out"
+                rm -f "$out.sig"
+                sh mynet_desktop/scripts/sign-release.sh tauri-sign "$out"
+                test -s "$out.sig"
+                ;;
               *) exit 1 ;;
             esac
-            python3 mynet_desktop/scripts/release_contract.py package "$src" "$out"
-            rm -f "$out.sig"
-            sh mynet_desktop/scripts/sign-release.sh tauri-sign "$out"
-            test -s "$out.sig"
           done
-          (cd "$STAGE" && shopt -s nullglob && sha256sum mynet_* mynet-lite_* mynet-cli_* signatures.txt > checksums.txt)
+
+          # 生成并 Ed25519 签名 schema 2 release-manifest.json
+          MCP_DIGEST=$( (cd mynet_agent && go run ./cmd/mynet-mcp-digest 2>/dev/null) || printf '%064d' 0 )
+          APP_OPT=""
+          if [ "${{ steps.r.outputs.build_darwin }}" = "true" ]; then
+            APP_OPT="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
+          fi
+          WIN_EXE_OPT=""
+          if [ -f "$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/x86_64-pc-windows-msvc/release/mynet-desktop.exe" ]; then
+            WIN_EXE_OPT="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/x86_64-pc-windows-msvc/release/mynet-desktop.exe"
+          fi
+          UTC_COMMIT=$(jq -er '.utcd.commit' "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json")
+          python3 mynet_desktop/scripts/build-release-manifest.py generate \
+            --lock "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json" \
+            --stage "$STAGE" \
+            --version "$VER" \
+            --channel "$CHANNEL" \
+            --out "$STAGE/release-manifest.json" \
+            --agent-dist "$GITHUB_WORKSPACE/mynet_agent/dist" \
+            --desktop-dir "$GITHUB_WORKSPACE/mynet_desktop" \
+            --agent-dir "$GITHUB_WORKSPACE/mynet_agent" \
+            --gui-dir "$GITHUB_WORKSPACE/mynet_gui" \
+            --gnb-dir "$GITHUB_WORKSPACE/mynet_gnb" \
+            --utc-root "$UTC_ARTIFACTS/$UTC_COMMIT" \
+            --gui-dist "$GITHUB_WORKSPACE/mynet_gui/dist/spa" \
+            ${APP_OPT:+--darwin-app "$APP_OPT"} \
+            ${WIN_EXE_OPT:+--windows-exe "$WIN_EXE_OPT"} \
+            --tips-kb-file "$STAGE/tips-kb.json" \
+            --mcp-tools-digest "$MCP_DIGEST" \
+            --signer "$STAGE/.mynet_verifier" \
+            --sign-key "$MYNET_SIGN_KEY"
+
+          "$STAGE/.mynet_verifier" release-sign verify-file \
+            --pub "$MYNET_SIGN_PUB" \
+            --file "$STAGE/release-manifest.json" \
+            --sig "$(tr -d '\r\n' < "$STAGE/release-manifest.json.sig")"
+
+          rm -f "$STAGE/.mynet_verifier" "$STAGE/tips-kb.json"
+
+          (cd "$STAGE" && shopt -s nullglob && sha256sum mynet_* mynet-lite_* mynet-cli_* signatures.txt release-manifest.json release-manifest.json.sig > checksums.txt)
           ls -lh "$STAGE"
           cat "$STAGE/checksums.txt"
 
-      - name: Publish verified artifacts to CTL
+      - name: Publish verified artifacts & release-manifest.json to CTL
         env:
           CTL_TOKEN: ${{ secrets.CTL_RELEASE_TOKEN }}
           VER: ${{ steps.r.outputs.version }}
@@ -348,7 +463,7 @@ jobs:
           STAGE="$GITHUB_WORKSPACE/stage"
           test -s "$STAGE/ctl_confirmed.tsv" || { echo "✗ 缺少 CTL 已确认清单，禁止进入 GitHub Release 阶段" >&2; exit 1; }
           FLAGS=""
-          if [ "$CHANNEL" = "beta" ]; then
+          if [ "$CHANNEL" = "beta" ] || [ "$CHANNEL" = "dev" ]; then
             FLAGS="--prerelease --latest=false"
           else
             FLAGS="--latest"

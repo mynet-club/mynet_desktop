@@ -1,5 +1,5 @@
 #!/bin/sh
-# verify-release-versions.sh — 校验发布标签与各版本文件、预构建 App 及目标平台预期产物一致性 (D05)
+# verify-release-versions.sh — 校验发布标签与各版本文件、release-lock.json、预构建 App 及目标平台预期产物一致性 (D05)
 set -eu
 
 VERSION=""
@@ -7,6 +7,12 @@ REPO_ROOT=""
 APP_PATH=""
 STAGE_DIR=""
 TARGETS=""
+LOCK_FILE=""
+AGENT_DIR=""
+GUI_DIR=""
+GNB_DIR=""
+TIPS_KB_FILE=""
+ALLOW_LOCK_VER_MISMATCH=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -15,12 +21,18 @@ while [ $# -gt 0 ]; do
     --app)       APP_PATH="$2"; shift 2 ;;
     --stage)     STAGE_DIR="$2"; shift 2 ;;
     --targets)   TARGETS="$2"; shift 2 ;;
+    --lock)      LOCK_FILE="$2"; shift 2 ;;
+    --agent-dir) AGENT_DIR="$2"; shift 2 ;;
+    --gui-dir)   GUI_DIR="$2"; shift 2 ;;
+    --gnb-dir)   GNB_DIR="$2"; shift 2 ;;
+    --tips-kb)   TIPS_KB_FILE="$2"; shift 2 ;;
+    --allow-lock-version-mismatch) ALLOW_LOCK_VER_MISMATCH=1; shift 1 ;;
     *) echo "✗ 未知参数: $1" >&2; exit 2 ;;
   esac
 done
 
 if [ -z "$VERSION" ] || [ -z "$REPO_ROOT" ]; then
-  echo "用法: sh scripts/verify-release-versions.sh --version vX.Y.Z --repo-root <dir> [--app <App>] [--stage <dir> --targets <darwin|windows|linux|all>]" >&2
+  echo "用法: sh scripts/verify-release-versions.sh --version vX.Y.Z --repo-root <dir> [--app <App>] [--stage <dir> --targets <darwin|windows|linux|all>] [--lock <release-lock.json> --agent-dir <dir> --gui-dir <dir> --gnb-dir <dir> --tips-kb <file>]" >&2
   exit 2
 fi
 
@@ -71,9 +83,20 @@ if [ -n "$APP_PATH" ]; then
   fi
 fi
 
+# 若提供 --lock，强校验 release-lock.json schema 2 与各仓 HEAD / tips-kb 摘要
+if [ -n "$LOCK_FILE" ]; then
+  set -- python3 "$(dirname "$0")/build-release-manifest.py" verify-lock --lock "$LOCK_FILE" --version "$VERSION"
+  [ "$ALLOW_LOCK_VER_MISMATCH" -eq 1 ] && set -- "$@" --allow-version-mismatch
+  [ -n "$AGENT_DIR" ] && set -- "$@" --agent-dir "$AGENT_DIR"
+  [ -n "$GUI_DIR" ] && set -- "$@" --gui-dir "$GUI_DIR"
+  [ -n "$GNB_DIR" ] && set -- "$@" --gnb-dir "$GNB_DIR"
+  [ -n "$TIPS_KB_FILE" ] && set -- "$@" --tips-kb-file "$TIPS_KB_FILE"
+  "$@"
+fi
+
 # 若提供 --stage 与 --targets，按目标平台逐件核对预期产物完整性
 if [ -n "$STAGE_DIR" ] && [ -n "$TARGETS" ]; then
   python3 "$(dirname "$0")/release_contract.py" stage "$STAGE_DIR" "$VERSION" "$TARGETS"
 fi
 
-echo "✓ 版本与产物完整性校验通过: $EXPECTED_PLAIN (Cargo.toml/Cargo.lock/tauri.conf${APP_PATH:+/App}${TARGETS:+/$TARGETS})"
+echo "✓ 版本与产物完整性校验通过: $EXPECTED_PLAIN (Cargo.toml/Cargo.lock/tauri.conf${APP_PATH:+/App}${LOCK_FILE:+/lock}${TARGETS:+/$TARGETS})"

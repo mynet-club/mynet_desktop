@@ -121,14 +121,25 @@ def github(stage, channel, assets):
                 sha == digest(files[name]), "CTL confirmation mismatch: " + name)
         confirmed[name] = sig
     require(files and files.keys() == confirmed.keys(), "Incomplete CTL confirmation")
+    manifest_files = {}
+    for extra in ("release-manifest.json", "release-manifest.json.sig"):
+        p = root / extra
+        if p.is_file():
+            manifest_files[extra] = p
+    require(len(manifest_files) in (0, 2), "release-manifest.json and release-manifest.json.sig must be paired")
+    expected_checksums = {name: digest(path) for name, path in files.items()} | {
+        "signatures.txt": digest(root / "signatures.txt"),
+        **{name: digest(path) for name, path in manifest_files.items()},
+    }
     for manifest, expected in [
         ("signatures.txt", confirmed),
-        ("checksums.txt", {name: digest(path) for name, path in files.items()} | {"signatures.txt": digest(root / "signatures.txt")}),
+        ("checksums.txt", expected_checksums),
     ]:
         rows = [line.split() for line in (root / manifest).read_text().splitlines()]
         require(len(rows) == len(expected) and {n: v for v, n in rows} == expected,
                 "Inconsistent " + manifest)
         files[manifest] = root / manifest
+    files.update(manifest_files)
     remote = json.loads(Path(assets).read_text())
     seen = set()
     for asset in remote:

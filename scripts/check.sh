@@ -540,11 +540,16 @@ lint_release_workflow() {
 }
 
 test_release_publish() {
-  echo "▸ test · CTL 发布一致性与验签离线行为测试（D01–D06）"
+  echo "▸ test · CTL 发布一致性与验签离线行为测试（D01–D06 + Manifest Schema 2）"
   if sh "$ROOT/scripts/test-release-publish.sh" && LC_ALL=C sh "$ROOT/scripts/test-release-publish.sh"; then
     ok "D01–D06 离线发布行为测试全部通过"
   else
     bad "D01–D06 离线发布行为测试存在失败项"
+  fi
+  if sh "$ROOT/scripts/test-release-manifest.sh"; then
+    ok "release-lock schema 2 与 release-manifest 生成离线测试全部通过"
+  else
+    bad "release-lock / release-manifest 离线测试存在失败项"
   fi
 }
 

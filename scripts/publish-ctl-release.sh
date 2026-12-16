@@ -1,5 +1,5 @@
 #!/bin/sh
-# publish-ctl-release.sh — 两阶段 CTL 发布决策、验签、预检与幂等回读上传脚本 (D01–D04, D06)
+# publish-ctl-release.sh — 两阶段 CTL 发布决策、验签、预检与幂等回读上传脚本 (D01–D04, D06, Manifest Schema 2)
 set -eu
 
 STAGE=""
@@ -55,26 +55,50 @@ sha256_of() {
 
 CONTRACT="$(dirname "$0")/release_contract.py"
 [ -x "$VERIFIER" ] || { echo "Missing verifier" >&2; exit 1; }
+
+# load_updater <basename>
+# 输出全局变量：
+#   updater_hash_file  — 用于校验 CTL updater_sha256 的本地文件
+#   updater_upload_file — 若非空则作为 -F tauri_updater_file=@... 上传；为空表示复用主 .pkg
+#   updater_sig        — Tauri minisign 签名（非 v1:）
 load_updater() {
-  updater=""
+  updater_hash_file=""
+  updater_upload_file=""
   updater_sig=""
   case "$1" in
-    mynet_darwin_*.pkg) updater="$STAGE/updater/$1.app.tar.gz" ;;
-    mynet_windows_*.exe) updater="$STAGE/updater/$1.zip" ;;
+    mynet_darwin_*.pkg)
+      if [ -s "$STAGE/updater/$1.sig" ]; then
+        # RC13 主路径：macOS 整包 .pkg 自身作为 Tauri updater 交付件（无需重复上传 .app.tar.gz）
+        updater_hash_file="$STAGE/$1"
+        updater_upload_file=""
+        updater_sig=$(cat "$STAGE/updater/$1.sig")
+      elif [ -s "$STAGE/updater/$1.app.tar.gz" ] && [ -s "$STAGE/updater/$1.app.tar.gz.sig" ]; then
+        updater_hash_file="$STAGE/updater/$1.app.tar.gz"
+        updater_upload_file="$STAGE/updater/$1.app.tar.gz"
+        updater_sig=$(cat "$STAGE/updater/$1.app.tar.gz.sig")
+      else
+        echo "Missing signed updater: $1" >&2
+        exit 1
+      fi
+      ;;
+    mynet_windows_*.exe)
+      updater_hash_file="$STAGE/updater/$1.zip"
+      updater_upload_file="$STAGE/updater/$1.zip"
+      [ -s "$updater_hash_file" ] && [ -s "$updater_hash_file.sig" ] || { echo "Missing signed updater: $1" >&2; exit 1; }
+      updater_sig=$(cat "$updater_hash_file.sig")
+      ;;
     mynet_*) exit 1 ;;
     *) return 0 ;;
   esac
-  [ -s "$updater" ] && [ -s "$updater.sig" ] || { echo "Missing signed updater: $1" >&2; exit 1; }
-  updater_sig=$(cat "$updater.sig")
   case "$updater_sig" in ""|v1:*|*[!A-Za-z0-9+/=]*) exit 1 ;; esac
 }
+
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT INT TERM
 
 # 查询远端清单状态：
 #   输出格式: "<state>\t<remote_sha>\t<remote_channel>"
 #   state ∈ { PRESENT, ABSENT }
-#   网络错误、超时、非 200/404、非法 JSON、渠道不匹配均直接返回非零退出码！
 query_remote_artifact() {
   _prod="$1"
   _file="$2"
@@ -89,7 +113,7 @@ query_remote_artifact() {
   fi
 
   _code=$(cat "$_meta")
-  python3 "$CONTRACT" query "$_body" "$_code" "$_prod" "$VER" "$_file" "$CHANNEL" "$sig" "$updater" "$updater_sig" || return 1
+  python3 "$CONTRACT" query "$_body" "$_code" "$_prod" "$VER" "$_file" "$CHANNEL" "$sig" "$updater_hash_file" "$updater_sig" || return 1
 }
 
 PLAN_FILE="$WORK_DIR/upload_plan.tsv"
@@ -99,6 +123,31 @@ ARTIFACT_COUNT=0
 python3 "$CONTRACT" stage "$STAGE" "$VER" all subset
 
 # ── 阶段 1：全部产物本地校验 + 验签 + 远端预检（零上传） ──
+if [ "$PUB_KEY" != "@embedded" ] && [ ! -s "$PUB_KEY" ]; then
+  echo "✗ 缺少验签公钥文件 (--pub): ${PUB_KEY:-<empty>}" >&2
+  exit 1
+fi
+
+HAS_RELEASE_MANIFEST=0
+RELEASE_MANIFEST_FILE="$STAGE/release-manifest.json"
+RELEASE_MANIFEST_SIG_FILE="$STAGE/release-manifest.json.sig"
+RELEASE_MANIFEST_SIG=""
+if [ -f "$RELEASE_MANIFEST_FILE" ] || [ -f "$RELEASE_MANIFEST_SIG_FILE" ]; then
+  if [ ! -s "$RELEASE_MANIFEST_FILE" ] || [ ! -s "$RELEASE_MANIFEST_SIG_FILE" ]; then
+    echo "✗ release-manifest.json 与 release-manifest.json.sig 必须成对存在" >&2
+    exit 1
+  fi
+  RELEASE_MANIFEST_SIG=$(tr -d '\r\n' < "$RELEASE_MANIFEST_SIG_FILE")
+  "$VERIFIER" release-sign verify-file \
+    --pub "$PUB_KEY" \
+    --file "$RELEASE_MANIFEST_FILE" \
+    --sig "$RELEASE_MANIFEST_SIG" || {
+    echo "✗ release-manifest.json Ed25519 验签失败，中止发布" >&2
+    exit 1
+  }
+  HAS_RELEASE_MANIFEST=1
+fi
+
 for f in "$STAGE"/mynet_* "$STAGE"/mynet-lite_* "$STAGE"/mynet-cli_*; do
   [ -f "$f" ] || continue
   b=$(basename "$f")
@@ -125,11 +174,6 @@ for f in "$STAGE"/mynet_* "$STAGE"/mynet-lite_* "$STAGE"/mynet-cli_*; do
     exit 1
   }
 
-  # @embedded selects the client's pinned keyring. Never use a key from a draft.
-  if [ "$PUB_KEY" != "@embedded" ] && [ ! -s "$PUB_KEY" ]; then
-    echo "✗ 缺少验签公钥文件 (--pub): ${PUB_KEY:-<empty>}" >&2
-    exit 1
-  fi
   "$VERIFIER" release-sign verify-artifact \
     --pub "$PUB_KEY" \
     --product "$prod" --version "$VER" \
@@ -174,8 +218,10 @@ while IFS="$(printf '\t')" read -r action b prod plat arch local_sha sig rch; do
   f="$STAGE/$b"
   load_updater "$b"
   set --
-  if [ -n "$updater" ]; then
-    set -- -F "tauri_updater_file=@$updater" -F "tauri_updater_signature=$updater_sig"
+  if [ -n "$updater_upload_file" ]; then
+    set -- -F "tauri_updater_file=@$updater_upload_file" -F "tauri_updater_signature=$updater_sig"
+  elif [ -n "$updater_sig" ]; then
+    set -- -F "tauri_updater_signature=$updater_sig"
   fi
   if [ "$action" = "SKIP" ]; then
     echo "SKIP: $b 已在 CTL (channel=$rch) 且 SHA256 一致 (skip_existing=$SKIP_EXISTING)"
@@ -214,7 +260,6 @@ while IFS="$(printf '\t')" read -r action b prod plat arch local_sha sig rch; do
     fi
 
     if [ "$_post_ok" -eq 1 ]; then
-      # 上传返回 2xx 后仍执行回读复核
       _v_res=$(query_remote_artifact "$prod" "$b") || {
         echo "✗ 上传后回读 CTL 清单失败（状态未知），停止重试: $b" >&2
         exit 1
@@ -230,7 +275,6 @@ while IFS="$(printf '\t')" read -r action b prod plat arch local_sha sig rch; do
       exit 1
     fi
 
-    # POST 失败（响应丢失、超时、409 冲突或 5xx）：先回读远端状态再决定
     echo "⚠ POST 异常 (status=$_pcode)，回读远端清单确认状态: $b" >&2
     _rb_res=$(query_remote_artifact "$prod" "$b") || {
       echo "✗ 回读远端状态失败（状态未知），停止重试以防重复副作用: $b" >&2
@@ -249,7 +293,6 @@ while IFS="$(printf '\t')" read -r action b prod plat arch local_sha sig rch; do
       exit 1
     fi
 
-    # 明确未登记：允许在有界次数内重试
     if [ "$attempt" -lt "$MAX_RETRIES" ]; then
       sleep "$RETRY_DELAY"
     fi
@@ -263,6 +306,51 @@ while IFS="$(printf '\t')" read -r action b prod plat arch local_sha sig rch; do
 
   printf '%s\t%s\t%s\t%s\n' "$b" "$local_sha" "$sig" "$CHANNEL" >> "$CONFIRMED_TMP"
 done < "$PLAN_FILE"
+
+# ── 阶段 3：上传并回读 release-manifest.json（若阶段目录包含） ──
+if [ "$HAS_RELEASE_MANIFEST" -eq 1 ]; then
+  _local_msha=$(sha256_of "$RELEASE_MANIFEST_FILE")
+  _mresp="$WORK_DIR/manifest_post_resp.json"
+  _mcode_file="$WORK_DIR/manifest_post_code.txt"
+  echo "→ Publishing release-manifest.json (version=$VER channel=$CHANNEL)"
+  if ! curl --http1.1 --connect-timeout 30 --max-time "$MAX_TIME" -sS \
+    -o "$_mresp" -w '%{http_code}' \
+    "$CTL_URL/api/v2/release-manifests" \
+    -H "Authorization: Bearer $CTL_TOKEN" \
+    -F "product=mynet" \
+    -F "version=$VER" \
+    -F "channel=$CHANNEL" \
+    -F "is_stable=$IS_STABLE" \
+    -F "manifest=@$RELEASE_MANIFEST_FILE" \
+    -F "signature=$RELEASE_MANIFEST_SIG" > "$_mcode_file"; then
+    echo "✗ 上传 release-manifest.json 失败（网络/超时）" >&2
+    exit 1
+  fi
+  _mcode=$(cat "$_mcode_file")
+  case "$_mcode" in
+    200|201) ;;
+    *)
+      echo "✗ 上传 release-manifest.json 失败 (HTTP $_mcode): $(cat "$_mresp" 2>/dev/null || true)" >&2
+      exit 1
+      ;;
+  esac
+
+  _mrb="$WORK_DIR/manifest_readback.json"
+  _mrb_code_file="$WORK_DIR/manifest_readback_code.txt"
+  if ! curl --http1.1 --connect-timeout 30 --max-time "$MAX_TIME" -sS \
+    -o "$_mrb" -w '%{http_code}' \
+    "$CTL_URL/d/mynet/releases/${VER}/release-manifest.json" > "$_mrb_code_file"; then
+    echo "✗ 回读 release-manifest.json 失败" >&2
+    exit 1
+  fi
+  _mrb_code=$(cat "$_mrb_code_file")
+  _mrb_sha=$(sha256_of "$_mrb")
+  if [ "$_mrb_code" != "200" ] || [ "$_mrb_sha" != "$_local_msha" ]; then
+    echo "✗ 回读 release-manifest.json 校验失败 (HTTP $_mrb_code remote=$_mrb_sha local=$_local_msha)" >&2
+    exit 1
+  fi
+  echo "✓ release-manifest.json 已发布并回读确认 (sha256=$_local_msha)"
+fi
 
 if [ -n "$CONFIRMED_MANIFEST" ]; then
   cp "$CONFIRMED_TMP" "$CONFIRMED_MANIFEST"
