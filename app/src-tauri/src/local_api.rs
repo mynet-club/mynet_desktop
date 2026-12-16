@@ -19,6 +19,7 @@ pub const ACCEL_APPLY_PATH: &str = "/api/v1/acceleration/apply";
 pub const UPGRADE_STATUS_PATH: &str = "/api/v1/upgrade/status";
 pub const UPGRADE_CHECK_PATH: &str = "/api/v1/upgrade/check";
 pub const UPGRADE_CONFIG_PATH: &str = "/api/v1/upgrade/config";
+pub const UPGRADE_CLIENT_HELLO_PATH: &str = "/api/v1/upgrade/client-hello";
 
 pub const PANEL_PATH: &str = "/gui/lite";
 pub const PRO_PANEL_PATH: &str = "/gui/";
@@ -599,6 +600,42 @@ struct ApiMessageEnvelope {
     message: String,
 }
 
+/// 全组件版本映射单组件对齐状态。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpgradeManifestComponentStatus {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub aligned: bool,
+    #[serde(default)]
+    pub expected_version: String,
+    #[serde(default)]
+    pub actual_version: String,
+    #[serde(default)]
+    pub expected_sha256: String,
+    #[serde(default)]
+    pub actual_sha256: String,
+    #[serde(default)]
+    pub delivery: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// Desktop 壳启动/重连向 mynetd 上报真实版本与二进制指纹。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClientHelloRequest {
+    pub client_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desktop_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desktop_exe_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desktop_exe_sha256: Option<String>,
+    pub tray_bundled: bool,
+}
+
 /// mynetd /api/v1/upgrade/status 返回结构。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpgradeStatusData {
@@ -628,6 +665,24 @@ pub struct UpgradeStatusData {
     pub last_error: String,
     #[serde(default)]
     pub pending_rollback: bool,
+    #[serde(default)]
+    pub install_mode: String,
+    #[serde(default)]
+    pub installed_product_version: String,
+    #[serde(default)]
+    pub target_product_version: String,
+    #[serde(default)]
+    pub manifest_loaded: bool,
+    #[serde(default)]
+    pub manifest_aligned: bool,
+    #[serde(default)]
+    pub misaligned_components: Vec<String>,
+    #[serde(default)]
+    pub manifest_components: Vec<UpgradeManifestComponentStatus>,
+    #[serde(default)]
+    pub mcp_tools_digest: String,
+    #[serde(default)]
+    pub gui_tree_sha256: String,
 }
 
 /// mynetd /api/v1/upgrade/config 写请求。
@@ -947,6 +1002,20 @@ impl LocalApiClient {
             .header(ORIGIN, self.origin())
             .header(CONTENT_TYPE, "application/json")
             .json(patch)
+            .send()
+            .map_err(|_| "无法连接到本机服务".to_string())?;
+        parse_upgrade_envelope(resp)
+    }
+
+    /// POST /api/v1/upgrade/client-hello：上报 Desktop 壳版本与二进制指纹并取回全组件对齐状态。
+    pub fn send_client_hello(&self, req: &ClientHelloRequest) -> Result<UpgradeStatusData, String> {
+        let url = self.route_url(UPGRADE_CLIENT_HELLO_PATH);
+        let resp = self
+            .probe_client
+            .post(&url)
+            .header(ORIGIN, self.origin())
+            .header(CONTENT_TYPE, "application/json")
+            .json(req)
             .send()
             .map_err(|_| "无法连接到本机服务".to_string())?;
         parse_upgrade_envelope(resp)
@@ -1412,5 +1481,32 @@ mod tests {
         for req in reqs.iter() {
             assert_eq!(req.origin.as_deref(), Some(expected_origin.as_str()));
         }
+    }
+
+    #[test]
+    fn client_hello_sends_payload_and_parses_alignment() {
+        let (addr, captured) = spawn_test_server(
+            "200 OK",
+            r#"{"success":true,"data":{"channel":"beta","install_mode":"desktop","installed_product_version":"v0.5.0-rc.13","manifest_loaded":true,"manifest_aligned":false,"misaligned_components":["desktop_shell","tips_kb"]}}"#,
+        );
+        let client = LocalApiClient::new(&addr);
+        let hello = ClientHelloRequest {
+            client_type: "desktop".to_string(),
+            desktop_version: Some("0.5.0-rc.12".to_string()),
+            desktop_exe_path: Some("/Applications/MyNet Desktop.app/Contents/MacOS/mynet-desktop".to_string()),
+            desktop_exe_sha256: Some("a".repeat(64)),
+            tray_bundled: true,
+        };
+        let st = client.send_client_hello(&hello).expect("client-hello ok");
+        assert_eq!(st.install_mode, "desktop");
+        assert!(st.manifest_loaded);
+        assert!(!st.manifest_aligned);
+        assert_eq!(st.misaligned_components, vec!["desktop_shell", "tips_kb"]);
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs[0].request_line, "POST /api/v1/upgrade/client-hello HTTP/1.1");
+        let parsed: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+        assert_eq!(parsed["client_type"], "desktop");
+        assert_eq!(parsed["tray_bundled"], true);
     }
 }

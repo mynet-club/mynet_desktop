@@ -62,6 +62,11 @@ arch=$(printf '%s' "$base" | sed -nE 's/^(mynet-cli|mynet_agent)_darwin_([^_]+)_
 DESKTOP_APP=${DESKTOP_APP:-}
 GNB_DIR=${GNB_DIR:-}
 UTC_DIR=${UTC_DIR:-}
+TIPS_KB_FILE=${TIPS_KB_FILE:-}
+RELEASE_MANIFEST_FILE=${RELEASE_MANIFEST_FILE:-}
+if [ -z "$TIPS_KB_FILE" ] && [ -f "$ROOT/../mynet_ctl/scripts/tips-kb/tips-kb.json" ]; then
+  TIPS_KB_FILE="$ROOT/../mynet_ctl/scripts/tips-kb/tips-kb.json"
+fi
 if [ -n "$DESKTOP_APP" ] && [ ! -d "$DESKTOP_APP" ]; then
   echo "✗ DESKTOP_APP 不存在: $DESKTOP_APP" >&2
   exit 1
@@ -89,6 +94,15 @@ install -m 0755 "$AGENT_DIST/mynet"         "$PAYLOAD/opt/mynet/bin/"
 install -m 0755 "$AGENT_DIST/mynetd"        "$PAYLOAD/opt/mynet/bin/"
 # 来源记录随包落 share/，装完可核对多仓 SHA（DC-3）
 install -m 0644 "$SOURCES_TXT"              "$PAYLOAD/opt/mynet/share/SOURCES.txt"
+if [ -n "$TIPS_KB_FILE" ] && [ -f "$TIPS_KB_FILE" ]; then
+  install -m 0644 "$TIPS_KB_FILE"           "$PAYLOAD/opt/mynet/share/tips-kb.json"
+fi
+if [ -n "$RELEASE_MANIFEST_FILE" ] && [ -f "$RELEASE_MANIFEST_FILE" ]; then
+  install -m 0644 "$RELEASE_MANIFEST_FILE"  "$PAYLOAD/opt/mynet/share/release-manifest.json"
+  if [ -f "${RELEASE_MANIFEST_FILE}.sig" ]; then
+    install -m 0644 "${RELEASE_MANIFEST_FILE}.sig" "$PAYLOAD/opt/mynet/share/release-manifest.json.sig"
+  fi
+fi
 if [ -f "$AGENT_DIST/mynet_gateway" ]; then
   install -m 0755 "$AGENT_DIST/mynet_gateway" "$PAYLOAD/opt/mynet/bin/"
 fi
@@ -123,6 +137,7 @@ else
   fi
 # 图标：优先用预生成的 AppIcon.icns；否则从 png 现场转
 ICNS_SRC="$SCRIPT_DIR/../assets/AppIcon.icns"
+ICON_SRC="${ICON_SRC:-$SCRIPT_DIR/../assets/icon.png}"
 if [ -f "$ICNS_SRC" ]; then
   cp "$ICNS_SRC" "$APP/Resources/AppIcon.icns"
 elif [ -f "$ICON_SRC" ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then

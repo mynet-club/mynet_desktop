@@ -5,7 +5,6 @@ set -eu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 BUILDER="$ROOT/scripts/build-release-manifest.py"
-VERIFY_VER="$ROOT/scripts/verify-release-versions.sh"
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT INT TERM

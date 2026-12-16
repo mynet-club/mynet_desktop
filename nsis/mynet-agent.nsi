@@ -1,4 +1,4 @@
-﻿; mynet-agent.nsi — Windows 安装向导（E-7）
+; mynet-agent.nsi — Windows 安装向导（E-7）
 ;
 ; 产物命名对齐 AGENTS.md §1.5：mynet_agent_{platform}_{arch}_{version}.exe
 ; 用法（由 scripts/build-nsis.sh 调用，也可手工）：
@@ -137,10 +137,27 @@ Section "核心组件（必选）" SEC_CORE
   SetOutPath "$INSTDIR"
   File "${SRCDIR}\SOURCES.txt"
 
+  ; 离线知识库基线与全组件版本映射清单随包落 $INSTDIR\share
+  SetOutPath "$INSTDIR\share"
+!ifdef TIPS_KB_FILE
+  File "/oname=tips-kb.json" "${TIPS_KB_FILE}"
+!endif
+!ifdef RELEASE_MANIFEST_FILE
+  File "/oname=release-manifest.json" "${RELEASE_MANIFEST_FILE}"
+!endif
+!ifdef RELEASE_MANIFEST_SIG
+  File "/oname=release-manifest.json.sig" "${RELEASE_MANIFEST_SIG}"
+!endif
+
   ; MYNET_HOME 默认放 ProgramData（可写，服务/用户都能落状态）
   CreateDirectory "$APPDATA\MyNet\conf"
+  CreateDirectory "$APPDATA\MyNet\conf\local"
   CreateDirectory "$APPDATA\MyNet\var"
   CreateDirectory "$INSTDIR\etc"
+!ifdef TIPS_KB_FILE
+  ; 首次安装与升级立即可用的离线 tips-kb 基线
+  CopyFiles /SILENT "$INSTDIR\share\tips-kb.json" "$APPDATA\MyNet\conf\local\tips_kb.json"
+!endif
 
   ; 启动包装与服务登记**都不在本节**：SCM 服务由 `mynet install` 注册（见 SEC_START）。
   ; 旧版曾写 mynetd-start.cmd + `schtasks` 计划任务（自建登记），已撤。
@@ -229,6 +246,10 @@ Section "Uninstall"
   Delete "$INSTDIR\bin\gnb_es.exe"
   Delete "$INSTDIR\bin\webui.html"   ; 旧版落盘件，卸载清遗留（G1-c 后产物不再带）
   Delete "$INSTDIR\SOURCES.txt"      ; 来源记录（DC-3）
+  Delete "$INSTDIR\share\tips-kb.json"
+  Delete "$INSTDIR\share\release-manifest.json"
+  Delete "$INSTDIR\share\release-manifest.json.sig"
+  RMDir  "$INSTDIR\share"
   Delete "$INSTDIR\driver\gnb\bin\wintun.dll"
   Delete "$INSTDIR\driver\gnb\bin\gnb.exe"
   Delete "$INSTDIR\driver\gnb\bin\gnb_ctl.exe"

@@ -94,6 +94,11 @@ fi
 DESKTOP_EXE=${DESKTOP_EXE:-}
 GNB_DIR=${GNB_DIR:-}
 UTC_DIR=${UTC_DIR:-}
+TIPS_KB_FILE=${TIPS_KB_FILE:-}
+RELEASE_MANIFEST_FILE=${RELEASE_MANIFEST_FILE:-}
+if [ -z "$TIPS_KB_FILE" ] && [ -f "$ROOT/../mynet_ctl/scripts/tips-kb/tips-kb.json" ]; then
+  TIPS_KB_FILE="$(cd "$ROOT/../mynet_ctl/scripts/tips-kb" && pwd)/tips-kb.json"
+fi
 if [ -n "$DESKTOP_EXE" ]; then
   if [ ! -f "$DESKTOP_EXE" ]; then
     echo "✗ DESKTOP_EXE 不存在: $DESKTOP_EXE" >&2
@@ -138,6 +143,15 @@ if [ -n "$GNB_DIR" ]; then
 fi
 if [ -n "$UTC_DIR" ]; then
   set -- "$@" -DUTC_DIR="$UTC_DIR"
+fi
+if [ -n "$TIPS_KB_FILE" ] && [ -f "$TIPS_KB_FILE" ]; then
+  set -- "$@" -DTIPS_KB_FILE="$TIPS_KB_FILE"
+fi
+if [ -n "$RELEASE_MANIFEST_FILE" ] && [ -f "$RELEASE_MANIFEST_FILE" ]; then
+  set -- "$@" -DRELEASE_MANIFEST_FILE="$RELEASE_MANIFEST_FILE"
+  if [ -f "${RELEASE_MANIFEST_FILE}.sig" ]; then
+    set -- "$@" -DRELEASE_MANIFEST_SIG="${RELEASE_MANIFEST_FILE}.sig"
+  fi
 fi
 LC_ALL="${LC_ALL:-en_US.UTF-8}" LANG="${LANG:-en_US.UTF-8}" makensis "$@" "$NSI"
 

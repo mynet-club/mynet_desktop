@@ -23,7 +23,11 @@ if [ ! -x "$BIN" ]; then
 fi
 
 install -d -m 0755 /var/log/mynet
-install -d -m 0700 "$MYNET_HOME/conf" "$MYNET_HOME/var"
+install -d -m 0700 "$MYNET_HOME/conf" "$MYNET_HOME/conf/local" "$MYNET_HOME/var"
+# 离线知识库基线：首次安装或升级时将随包携带的 tips-kb.json 落盘到 conf/local/tips_kb.json（断网可用）
+if [ -f "$PREFIX/share/tips-kb.json" ]; then
+  install -m 0600 "$PREFIX/share/tips-kb.json" "$MYNET_HOME/conf/local/tips_kb.json"
+fi
 chown -R root:wheel "$PREFIX" "$MYNET_HOME" /var/log/mynet 2>/dev/null || true
 
 # gateways 解析顺序（升级不换网络入口；先读旧 plist 再清理）

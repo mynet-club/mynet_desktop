@@ -94,6 +94,18 @@ fn install_desktop_update(app: AppHandle) -> Result<(), String> {
     updater::install_prepared_and_restart(&app)
 }
 
+#[tauri::command]
+async fn send_desktop_client_hello(
+    state: State<'_, AppState>,
+    updater_state: State<'_, Arc<UpdaterState>>,
+) -> Result<UpgradeStatusData, String> {
+    let api = Arc::clone(&state.api);
+    let ustate = Arc::clone(&updater_state);
+    tauri::async_runtime::spawn_blocking(move || updater::perform_client_hello(&api, &ustate))
+        .await
+        .map_err(|e| format!("client-hello task error: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let api = Arc::new(LocalApiClient::from_env());
@@ -126,7 +138,8 @@ pub fn run() {
             set_upgrade_config,
             get_desktop_update_status,
             check_desktop_update,
-            install_desktop_update
+            install_desktop_update,
+            send_desktop_client_hello
         ])
         .setup(move |app| {
             let nav_handle = app.handle().clone();

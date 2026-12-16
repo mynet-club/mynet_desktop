@@ -1,4 +1,4 @@
-use crate::local_api::LocalApiClient;
+use crate::local_api::{ClientHelloRequest, LocalApiClient, UpgradeStatusData};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -6,6 +6,10 @@ use tauri::menu::MenuItem;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
+
+/// 编译期内嵌的受信任发布公钥（与 mynet_agent/mynet/upgrade/pubkeys.go 同源，key_id=7785d077）。
+pub const TRUSTED_RELEASE_PUBKEY_ID: &str = "7785d077";
+pub const TRUSTED_RELEASE_PUBKEY_B64: &str = "dIvXqA8X8o5i27n5UVAQ9fox5ma0o0T3K4rzVwOnPis=";
 
 /// 首次后台检查延迟（避免刚启动抢占 CPU/网络）
 const INITIAL_CHECK_DELAY: Duration = Duration::from_secs(45);
@@ -20,6 +24,7 @@ pub enum UpdatePhase {
     Downloading,
     ReadyToRestart,
     InstallerAvailable,
+    Misaligned,
     UpToDate,
     Error,
 }
@@ -33,6 +38,8 @@ pub struct DesktopUpdateSnapshot {
     pub ready_to_restart: bool,
     pub installer_url: Option<String>,
     pub last_error: Option<String>,
+    pub manifest_aligned: Option<bool>,
+    pub misaligned_components: Vec<String>,
 }
 
 impl DesktopUpdateSnapshot {
@@ -45,6 +52,8 @@ impl DesktopUpdateSnapshot {
             ready_to_restart: false,
             installer_url: None,
             last_error: None,
+            manifest_aligned: None,
+            misaligned_components: Vec::new(),
         }
     }
 
@@ -61,6 +70,7 @@ impl DesktopUpdateSnapshot {
                 None => "更新已就绪（点击重启生效）".to_string(),
             },
             UpdatePhase::InstallerAvailable => "下载新版安装包…".to_string(),
+            UpdatePhase::Misaligned => "版本未对齐（需立即同步更新）".to_string(),
             UpdatePhase::UpToDate => "检查更新（已是最新）".to_string(),
             UpdatePhase::Error => "检查更新（重试）".to_string(),
         }
@@ -190,9 +200,11 @@ pub async fn check_and_prepare<R: Runtime>(
         };
 
         let ver = update.version.clone();
-        // A full macOS package must be installed by Installer, never passed to
-        // the Tauri app archive unpacker.
-        if cfg!(target_os = "macos") && update.download_url.path().ends_with(".pkg") {
+        // Desktop 主路径统一使用整包签名安装器（macOS .pkg / Windows .exe），
+        // 一次装齐壳体/agent/gnb/utcd/GUI/tips-kb，禁止仅靠 app archive 单更壳体。
+        let is_full_pkg = (cfg!(target_os = "macos") && update.download_url.path().ends_with(".pkg"))
+            || (cfg!(target_os = "windows") && update.download_url.path().ends_with(".exe"));
+        if is_full_pkg {
             let url = &update.download_url;
             if url.scheme() != "https"
                 || url.host_str() != Some("ctl.mynet.club")
@@ -304,21 +316,156 @@ pub fn on_tray_update_click<R: Runtime>(
     });
 }
 
-/// 启动后台静默更新巡检循环（启动后延迟 45s 首次检查，之后每 6 小时检查一次）。
+/// 构造 Desktop 壳的 client-hello 握手载荷（含当前可执行文件路径与 SHA-256 指纹）。
+pub fn build_desktop_client_hello(current_version: &str) -> ClientHelloRequest {
+    let exe_path = std::env::current_exe().ok();
+    let exe_sha256 = exe_path
+        .as_deref()
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|b| sha256_hex(&b));
+    ClientHelloRequest {
+        client_type: "desktop".to_string(),
+        desktop_version: Some(current_version.to_string()),
+        desktop_exe_path: exe_path.map(|p| p.to_string_lossy().into_owned()),
+        desktop_exe_sha256: exe_sha256,
+        tray_bundled: true,
+    }
+}
+
+/// 根据 mynetd 返回的全组件对齐结果更新 UpdaterState（manifest_aligned=false 时进入强制拉齐阻断态）。
+pub fn apply_alignment_status(
+    state: &UpdaterState,
+    status: &UpgradeStatusData,
+) -> DesktopUpdateSnapshot {
+    state.update_snapshot(|s| {
+        if status.manifest_loaded {
+            s.manifest_aligned = Some(status.manifest_aligned);
+            s.misaligned_components = status.misaligned_components.clone();
+            if !status.manifest_aligned {
+                s.phase = UpdatePhase::Misaligned;
+                if !status.target_product_version.is_empty() {
+                    s.available_version = Some(status.target_product_version.clone());
+                }
+                s.last_error = Some(format!(
+                    "检测到组件版本未对齐（{}），请通过整包安装器同步更新",
+                    status.misaligned_components.join(", ")
+                ));
+            } else if s.phase == UpdatePhase::Misaligned {
+                s.phase = UpdatePhase::Idle;
+                s.last_error = None;
+            }
+        }
+    })
+}
+
+/// 向本机 mynetd 发送 client-hello 握手并同步 manifest_aligned 状态。
+pub fn perform_client_hello(
+    api: &LocalApiClient,
+    state: &UpdaterState,
+) -> Result<UpgradeStatusData, String> {
+    let current_ver = state.snapshot().current_version;
+    let req = build_desktop_client_hello(&current_ver);
+    let status = api.send_client_hello(&req)?;
+    let _ = apply_alignment_status(state, &status);
+    Ok(status)
+}
+
+/// 启动后台静默更新巡检循环：
+/// 1) 启动后立即（带短暂重试）向 mynetd 发送 client-hello 握手校验 manifest_aligned；
+/// 2) 延迟 45s 首次检查，之后每 6 小时检查一次。
 pub fn spawn_background_updater<R: Runtime>(app: AppHandle<R>, tray_item: MenuItem<R>) {
     std::thread::spawn(move || {
+        let api = app.state::<crate::AppState>().api.clone();
+        let state = app.state::<Arc<UpdaterState>>().inner().clone();
+        for _ in 0..6 {
+            if let Ok(st) = perform_client_hello(&api, &state) {
+                let snap = apply_alignment_status(&state, &st);
+                sync_tray_label(Some(&tray_item), &snap);
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+
         std::thread::sleep(INITIAL_CHECK_DELAY);
         loop {
-            let should_check = {
-                let state = app.state::<Arc<UpdaterState>>();
-                !state.has_prepared()
-            };
+            if let Ok(st) = perform_client_hello(&api, &state) {
+                let snap = apply_alignment_status(&state, &st);
+                sync_tray_label(Some(&tray_item), &snap);
+            }
+            let should_check = !state.has_prepared();
             if should_check {
                 let _ = tauri::async_runtime::block_on(check_and_prepare(&app, Some(&tray_item)));
             }
             std::thread::sleep(CHECK_INTERVAL);
         }
     });
+}
+
+/// 纯 Rust FIPS 180-4 SHA-256（零额外 crate 依赖，用于计算当前可执行文件指纹）。
+pub fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut padded = data.to_vec();
+    padded.push(0x80);
+    while (padded.len() % 64) != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    let mut out = String::with_capacity(64);
+    for word in h {
+        out.push_str(&format!("{word:08x}"));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -367,5 +514,43 @@ mod tests {
         assert!(!st.try_begin());
         st.finish();
         assert!(st.try_begin());
+    }
+
+    #[test]
+    fn sha256_hex_matches_nist_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn alignment_status_blocks_on_misaligned_manifest() {
+        let st = UpdaterState::new("0.5.0-rc.12");
+        let misaligned = UpgradeStatusData {
+            manifest_loaded: true,
+            manifest_aligned: false,
+            misaligned_components: vec!["desktop_shell".to_string(), "tips_kb".to_string()],
+            target_product_version: "v0.5.0-rc.13".to_string(),
+            ..Default::default()
+        };
+        let snap = apply_alignment_status(&st, &misaligned);
+        assert_eq!(snap.phase, UpdatePhase::Misaligned);
+        assert_eq!(snap.manifest_aligned, Some(false));
+        assert_eq!(snap.tray_label(), "版本未对齐（需立即同步更新）");
+        assert!(snap.last_error.unwrap().contains("desktop_shell"));
+
+        let aligned = UpgradeStatusData {
+            manifest_loaded: true,
+            manifest_aligned: true,
+            ..Default::default()
+        };
+        let snap2 = apply_alignment_status(&st, &aligned);
+        assert_eq!(snap2.phase, UpdatePhase::Idle);
+        assert_eq!(snap2.manifest_aligned, Some(true));
     }
 }
