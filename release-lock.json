@@ -1,11 +1,11 @@
 {
   "schema": 2,
-  "product_version": "v0.5.0-rc.12",
+  "product_version": "v0.5.0-rc.13",
   "agent": {
-    "commit": "2f10b7781a64aa70cb5e83fe1ae929b1d2b3126a"
+    "commit": "580344899852fc5ee8f7d059bb1b5e978fd82902"
   },
   "gui": {
-    "commit": "713af408b055bc44b8e3c59ed0f726cdb663c6ae"
+    "commit": "51dfb664fa9ae8fadf2eab2154f9b6047cad315e"
   },
   "gnb": {
     "version": "1.6.9",
