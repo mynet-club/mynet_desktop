@@ -1,4 +1,4 @@
-; mynet-agent.nsi — Windows 安装向导（E-7）
+﻿; mynet-agent.nsi — Windows 安装向导（E-7）
 ;
 ; 产物命名对齐 AGENTS.md §1.5：mynet_agent_{platform}_{arch}_{version}.exe
 ; 用法（由 scripts/build-nsis.sh 调用，也可手工）：
