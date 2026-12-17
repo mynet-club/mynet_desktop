@@ -2,6 +2,8 @@
 """PU01 cross-language contract verification for mynet_desktop packaging scripts."""
 
 import hashlib
+import tarfile
+import tempfile
 import json
 import os
 from pathlib import Path
@@ -76,6 +78,9 @@ def parse_version(raw: str, allow_legacy: bool = True) -> dict:
         if not build or not RE_BUILD_META.fullmatch(build):
             raise ValueError(f"Invalid build metadata: {raw!r}")
 
+    for field in s.partition("-")[0].split("."):
+        if field.isdigit() and int(field) > 2**63 - 1:
+            raise ValueError("Core version number out of range")
     m = RE_SEMVER_STRICT.fullmatch(s)
     if m:
         pre = []
@@ -151,7 +156,7 @@ def compare_versions(a: str, b: str) -> int:
         x, y = pa[i], pb[i]
         xn, yn = x.isdigit(), y.isdigit()
         if xn and yn:
-            xi, yi = int(x), int(y)
+            xi, yi = (len(x), x), (len(y), y)
             if xi != yi:
                 return -1 if xi < yi else 1
         elif xn and not yn:
@@ -216,6 +221,15 @@ def validate_package_manifest(raw: str) -> dict:
         "external_assets",
         "sources",
     }
+    if not (allowed_top - {"external_assets", "sources"}) <= doc.keys():
+        raise ValueError("Missing mandatory field")
+    if not isinstance(doc["build_id"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{3,127}", doc["build_id"]):
+        raise ValueError("Invalid build ID")
+    target = doc["target"]
+    if not isinstance(target, dict) or not target.get("arch") or not target.get("os"):
+        raise ValueError("Invalid target")
+    if target["os"] == "any" and (target["arch"] != "all" or target.get("platform_independent") is not True):
+        raise ValueError("Invalid independent target")
     if set(doc.keys()) - allowed_top:
         raise ValueError("Unknown top-level field")
     if doc.get("package") not in LOGICAL_PACKAGES:
@@ -230,6 +244,8 @@ def validate_package_manifest(raw: str) -> dict:
         "reboot_required",
     }:
         raise ValueError("Invalid install directive")
+    if not isinstance(install["reboot_required"], bool) or not isinstance(install["restart"], list):
+        raise ValueError("Invalid install types")
     for svc in install["restart"]:
         if svc not in ALLOWED_RESTART:
             raise ValueError(f"Unknown restart service: {svc}")
@@ -240,10 +256,10 @@ def validate_package_manifest(raw: str) -> dict:
     lower_seen = set()
     for p, sha in files.items():
         if (
-            not p
+            not re.fullmatch(r"[A-Za-z0-9._/-]+", p)
             or p.startswith("/")
             or "\\" in p
-            or p in ("MANIFEST.json", "MANIFEST.json.sig")
+            or p.lower() in ("manifest.json", "manifest.json.sig")
             or any(seg in ("", ".", "..") for seg in p.split("/"))
         ):
             raise ValueError(f"Unsafe path: {p}")
@@ -318,6 +334,7 @@ def main() -> None:
         "path-traversal.json",
         "unknown-install-action.json",
         "case-collision-files.json",
+        "missing-target.json", "missing-reboot.json", "windows-drive.json", "invalid-build.json", "case-alias.json",
     ):
         try:
             validate_package_manifest((fix_dir / "invalid" / name).read_text("utf-8"))
@@ -333,6 +350,17 @@ def main() -> None:
         assert hashlib.sha256(raw).hexdigest() == v["raw_sha256"]
         payload = build_signing_payload(v["domain"], raw)
         assert hashlib.sha256(payload).hexdigest() == v["signing_payload_sha256"]
+    # Exercise the real packaging path, including preservation of signed bytes.
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "Sample.app"
+        app.mkdir()
+        archive = Path(tmp) / "sample.tar.gz"
+        for path in (fix_dir / "valid").iterdir():
+            (app / path.name).write_bytes(path.read_bytes())
+        release_contract.package(app, archive)
+        with tarfile.open(archive) as packed:
+            for path in (fix_dir / "valid").iterdir():
+                assert packed.extractfile(f"Sample.app/{path.name}").read() == path.read_bytes()
     lv = sv["legacy_file_v1_vector"]
     assert build_signing_payload(lv["domain"], lv["raw_utf8"].encode("utf-8")).decode("utf-8") == lv["signing_payload_utf8"]
 
