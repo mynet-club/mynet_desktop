@@ -70,7 +70,7 @@ impl DesktopUpdateSnapshot {
                 None => "更新已就绪（点击重启生效）".to_string(),
             },
             UpdatePhase::InstallerAvailable => "下载新版安装包…".to_string(),
-            UpdatePhase::Misaligned => "版本未对齐（需立即同步更新）".to_string(),
+            UpdatePhase::Misaligned => "发现组件更新（点击更新）".to_string(),
             UpdatePhase::UpToDate => "检查更新（已是最新）".to_string(),
             UpdatePhase::Error => "检查更新（重试）".to_string(),
         }
@@ -347,7 +347,7 @@ pub fn apply_alignment_status(
                     s.available_version = Some(status.target_product_version.clone());
                 }
                 s.last_error = Some(format!(
-                    "检测到组件版本未对齐（{}），请通过整包安装器同步更新",
+                    "检测到组件有可用更新（{}），请点击更新",
                     status.misaligned_components.join(", ")
                 ));
             } else if s.phase == UpdatePhase::Misaligned {
@@ -541,7 +541,7 @@ mod tests {
         let snap = apply_alignment_status(&st, &misaligned);
         assert_eq!(snap.phase, UpdatePhase::Misaligned);
         assert_eq!(snap.manifest_aligned, Some(false));
-        assert_eq!(snap.tray_label(), "版本未对齐（需立即同步更新）");
+        assert_eq!(snap.tray_label(), "发现组件更新（点击更新）");
         assert!(snap.last_error.unwrap().contains("desktop_shell"));
 
         let aligned = UpgradeStatusData {
