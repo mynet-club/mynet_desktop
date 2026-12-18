@@ -67,5 +67,12 @@ for attempt in 1 2; do
         tail -n 28 "$scratch/server.log" >&2
         exit 1
     fi
+    if [ -f "$stage/bundle-manifest.json" ]; then
+        edition=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["edition"])' "$stage/bundle-manifest.json")
+        filename=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["installers"][0]["file"])' "$stage/bundle-manifest.json")
+        for legacy in "$edition/manifest.json" "$edition/$filename"; do
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/d/$legacy")" = 404
+        done
+    fi
     echo "PU09 CTL real HTTP publish/readback passed (run $attempt)"
 done

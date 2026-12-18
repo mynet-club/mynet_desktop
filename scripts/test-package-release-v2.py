@@ -75,9 +75,9 @@ class CTLDouble(BaseHTTPRequestHandler):
             product, build = (value(f).decode() for f in ("package", "build_id"))
             loc = f"/d/{product}/builds/{build}/pkg.tgz"
             files[loc], files[loc + ".sig"] = value("file"), sig
-        elif self.path.endswith("/releases"):
+        elif self.path.endswith("/bundle-installers"):
             filename = fields["file"].get_filename()
-            loc = f'/d/{value("product").decode()}/{filename}'
+            loc = f'/d/v2/{value("edition").decode()}/installers/{filename}'
             files[loc], files[loc + ".sig"] = value("file"), sig
         else:
             package_index = self.path.endswith("/package-indexes")
@@ -135,11 +135,11 @@ def main():
             first = subprocess.run(cmd, env=env, capture_output=True)
             assert first.returncode and b"503" in first.stderr, first.stderr
             assert ctl.posts.count("/api/v2/package-artifacts") == 3
-            assert ctl.posts.count("/api/v2/releases") == 1
+            assert ctl.posts.count("/api/v2/bundle-installers") == 1
             assert not any("bundle-manifest.json" in path for path in ctl.files)
             subprocess.run(cmd, env=env, check=True)
             assert ctl.posts.count("/api/v2/package-artifacts") == 3
-            assert ctl.posts.count("/api/v2/releases") == 1
+            assert ctl.posts.count("/api/v2/bundle-installers") == 1
             assert any("bundle-manifest.json" in path for path in ctl.files)
             # A new stage for the same edition/version must preserve the installer bytes.
             bad = next((stage / "installers").glob("*.tgz"))

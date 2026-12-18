@@ -53,15 +53,6 @@ def file_payload(path):
     return f"mynet-release-file-v1\nsize={path.stat().st_size}\nsha256={digest_file(path)}\n".encode()
 
 
-def installer_payload(document, item):
-    fields = {
-        "product": document["edition"], "version": "v" + document["release_version"],
-        "platform": document["target"]["os"], "arch": document["target"]["arch"],
-        "file": item["file"], "size": item["size"], "sha256": item["sha256"],
-    }
-    return ("mynet-release-artifact-v1\n" + "".join(f"{k}={v}\n" for k, v in fields.items())).encode()
-
-
 def decode_key(value):
     return base64.b64decode("".join(line.strip() for line in value.splitlines()
                                     if not line.lstrip().startswith("#")), validate=True)
@@ -238,11 +229,11 @@ def stage_bundle(plan, output, spec_dir, packages, key_id, sign):
         artifact = installers / f"mynet-cli_linux_{arch}_v{version}.tgz"
         make_cli_installer(artifact, bundled)
     require(re.fullmatch(r"[A-Za-z0-9.+_-]+", artifact.name), "Invalid installer filename")
-    url = f"/d/{edition}/{artifact.name}"
+    url = f"/d/v2/{edition}/installers/{artifact.name}"
     item = dict(kind=artifact.suffix[1:], file=artifact.name, url=url, signature_ref=url + ".sig",
                 size=artifact.stat().st_size, sha256=digest_file(artifact))
     document["installers"] = [item]
-    Path(str(artifact) + ".sig").write_text(sign(installer_payload(document, item)) + "\n")
+    Path(str(artifact) + ".sig").write_text(sign(file_payload(artifact)) + "\n")
     manifest = output / "bundle-manifest.json"
     write_signed(manifest, document, BUNDLE, sign)
     offline = output / f"{edition}_{os_name}_{arch}_v{version}.bundle"
@@ -401,12 +392,12 @@ def stage_entries(stage, verify):
                 require(ref == {key: candidate[key] for key in REF}, "Bundle uses a different build")
         for item in bundle["installers"]:
             require(Path(item["file"]).name == item["file"]
-                    and item["url"] == f'/d/{bundle["edition"]}/{item["file"]}'
+                    and item["url"] == f'/d/v2/{bundle["edition"]}/installers/{item["file"]}'
                     and item["signature_ref"] == item["url"] + ".sig", "Invalid installer path")
             artifact = stage / "installers" / item["file"]
             require(item["sha256"] == digest_file(artifact) and item["size"] == artifact.stat().st_size,
                     "Installer checksum changed after staging")
-            verify(installer_payload(bundle, item), Path(str(artifact) + ".sig").read_text())
+            verify(file_payload(artifact), Path(str(artifact) + ".sig").read_text())
             installer_entries.append((item, artifact))
     return indexes, all_items, bundles, bundle, installer_entries
 
@@ -459,10 +450,8 @@ def publish(args):
             require(check_download(client, candidate["url"], archive)
                     and check_download(client, candidate["signature_ref"], signature), "Package readback failed")
         for item, artifact in missing_installers:
-            client.request("/api/v2/releases",
-                           dict(product=bundle["edition"], version="v" + bundle["release_version"],
-                                platform=target["os"], arch=target["arch"], channel=bundle["channel"],
-                                is_stable=int(bundle["channel"] == "stable"),
+            client.request("/api/v2/bundle-installers",
+                           dict(edition=bundle["edition"], sha256=item["sha256"],
                                 signature=Path(str(artifact) + ".sig").read_text().strip()),
                            {"file": artifact}, allowed=(200, 201))
             require(check_download(client, item["url"], artifact), "Installer readback failed")

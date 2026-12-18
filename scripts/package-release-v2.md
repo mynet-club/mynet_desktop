@@ -31,7 +31,7 @@ scripts/package-release-v2.py build --spec "$PLAN" --out "$STAGE" --key "$RELEAS
 sh scripts/publish-ctl-release.sh --package-v2 --stage "$STAGE" --ctl "$CTL_URL" --pub "$RELEASE_PUBLIC_KEY_FILE"
 ```
 
-构建阶段验证签名包、候选和签名清单的绑定，输出新目录。网络中断时，使用同一个目录重跑 publish，保留原签名和归档字节。publish 从环境读取 `CTL_TOKEN`，先验签和预检远端，再上传并回读产物，随后登记产品索引，最后切换组合基线。Windows 和 macOS 原生安装器使用对应构建任务的产物，并在计划的 `bundle.installer` 指向文件。
+构建阶段验证签名包、候选和签名清单的绑定，输出新目录。网络中断时，使用同一个目录重跑 publish，保留原签名和归档字节。publish 从环境读取 `CTL_TOKEN`，先验签和预检远端，再上传并回读产物，随后登记产品索引，最后切换组合基线。组合安装器使用独立的 `/d/v2/{edition}/installers/` 下载路径，无须登记到旧客户端使用的发行表。Windows 和 macOS 原生安装器使用对应构建任务的产物，并在计划的 `bundle.installer` 指向文件。
 
 Linux CLI 安装器包含 `install.sh` 和从签名 updater 小包引导的可执行文件。验签并解包后，在安装器目录运行 `sh install.sh /opt/mynet`。同目录中的 `packages/` 提供安装需要的签名小包。离线 `.bundle` 同时提供签名组合基线、签名产品索引、安装器和小包，供离线导入验证使用。
 
