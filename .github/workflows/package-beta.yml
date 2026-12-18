@@ -60,5 +60,15 @@ jobs:
         env:
           CTL_TOKEN: ${{ secrets.CTL_RELEASE_TOKEN }}
         run: |
+          # The build network can still resolve CTL to the retired origin.
+          if [ "$(curl -sS -o /dev/null -w '%{http_code}' 'https://ctl.mynet.club/d/v2/bundles.json')" = 410 ]; then
+            export CURL_HOME="$(mktemp -d)"
+            trap 'rm -rf "$CURL_HOME"' EXIT
+            ips=$(curl -fsS 'https://dns.google/resolve?name=ctl.mynet.club&type=A' |
+              python3 -c 'import ipaddress,json,sys; print(",".join(str(ipaddress.IPv4Address(a["data"])) for a in json.load(sys.stdin)["Answer"] if a["type"] == 1))')
+            test -n "$ips"
+            printf 'resolve = "ctl.mynet.club:443:%s"\n' "$ips" > "$CURL_HOME/.curlrc"
+            curl -fsS 'https://ctl.mynet.club/d/v2/bundles.json' -o /dev/null
+          fi
           sh scripts/publish-ctl-release.sh --package-v2 --stage "$STAGE" \
             --ctl https://ctl.mynet.club --pub /opt/secrets/mynet-release-signing/ed25519.pub
