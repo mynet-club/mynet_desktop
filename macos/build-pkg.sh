@@ -62,8 +62,14 @@ arch=$(printf '%s' "$base" | sed -nE 's/^(mynet-cli|mynet_agent)_darwin_([^_]+)_
 DESKTOP_APP=${DESKTOP_APP:-}
 GNB_DIR=${GNB_DIR:-}
 UTC_DIR=${UTC_DIR:-}
+UPDATER_BIN=${UPDATER_BIN:-}
+V2_PACKAGES_DIR=${V2_PACKAGES_DIR:-}
+REQUIRE_V2=${REQUIRE_V2:-0}
 TIPS_KB_FILE=${TIPS_KB_FILE:-}
 RELEASE_MANIFEST_FILE=${RELEASE_MANIFEST_FILE:-}
+if [ -z "$UPDATER_BIN" ] && [ -f "$AGENT_DIST/mynet-updater" ]; then
+  UPDATER_BIN="$AGENT_DIST/mynet-updater"
+fi
 if [ -z "$TIPS_KB_FILE" ] && [ -f "$ROOT/../mynet_ctl/scripts/tips-kb/tips-kb.json" ]; then
   TIPS_KB_FILE="$ROOT/../mynet_ctl/scripts/tips-kb/tips-kb.json"
 fi
@@ -74,6 +80,20 @@ fi
 if [ -n "$GNB_DIR" ] && [ ! -f "$GNB_DIR/gnb" ]; then
   echo "✗ GNB_DIR 缺少 gnb: $GNB_DIR" >&2
   exit 1
+fi
+if [ "$REQUIRE_V2" = "1" ] || [ -n "$V2_PACKAGES_DIR" ]; then
+  if [ -z "$UPDATER_BIN" ] || [ ! -f "$UPDATER_BIN" ]; then
+    echo "✗ v2 安装器缺少 mynet-updater（请设置 UPDATER_BIN 或在 agent dist 中提供 mynet-updater）" >&2
+    exit 1
+  fi
+  if [ -z "$V2_PACKAGES_DIR" ] || [ ! -d "$V2_PACKAGES_DIR" ]; then
+    echo "✗ v2 安装器缺少 V2_PACKAGES_DIR 目录（拒绝静默回退平铺安装）" >&2
+    exit 1
+  fi
+  if ! find "$V2_PACKAGES_DIR" -maxdepth 2 -type f -name '*.manifest.json.sig' | grep -q .; then
+    echo "✗ V2_PACKAGES_DIR 内无签名小包清单 (*.manifest.json.sig): $V2_PACKAGES_DIR" >&2
+    exit 1
+  fi
 fi
 UTC_DIR=$(sh "$ROOT/scripts/resolve-utcd.sh" darwin "$arch" "${UTC_BIN_ROOT:-$ROOT/../mynet_utc/bin}")
 
@@ -92,6 +112,13 @@ mkdir -p \
 
 install -m 0755 "$AGENT_DIST/mynet"         "$PAYLOAD/opt/mynet/bin/"
 install -m 0755 "$AGENT_DIST/mynetd"        "$PAYLOAD/opt/mynet/bin/"
+if [ -n "$UPDATER_BIN" ] && [ -f "$UPDATER_BIN" ]; then
+  install -m 0755 "$UPDATER_BIN"            "$PAYLOAD/opt/mynet/bin/mynet-updater"
+fi
+if [ -n "$V2_PACKAGES_DIR" ] && [ -d "$V2_PACKAGES_DIR" ]; then
+  mkdir -p "$PAYLOAD/opt/mynet/share/v2-packages"
+  cp -R "$V2_PACKAGES_DIR"/. "$PAYLOAD/opt/mynet/share/v2-packages/"
+fi
 # 来源记录随包落 share/，装完可核对多仓 SHA（DC-3）
 install -m 0644 "$SOURCES_TXT"              "$PAYLOAD/opt/mynet/share/SOURCES.txt"
 if [ -n "$TIPS_KB_FILE" ] && [ -f "$TIPS_KB_FILE" ]; then
@@ -205,13 +232,19 @@ SCRIPTS="$STAGE/scripts"
 mkdir -p "$SCRIPTS"
 cp "$SCRIPT_DIR/scripts/preinstall"  "$SCRIPTS/preinstall"
 cp "$SCRIPT_DIR/scripts/postinstall" "$SCRIPTS/postinstall"
-# Desktop 包要在 `mynet install` 之前先撤 Lite 托盘，靠这个标记让 postinstall 走
-# Desktop 分支（基础 postinstall 共用，Lite 包不带该变量）。
-if [ -n "$DESKTOP_APP" ]; then
-  { printf '#!/bin/sh\nMYNET_DESKTOP_PKG=1\n'; tail -n +2 "$SCRIPTS/postinstall"; } \
-    > "$SCRIPTS/postinstall.desktop"
-  mv "$SCRIPTS/postinstall.desktop" "$SCRIPTS/postinstall"
-fi
+# 注入版本与 v2 门禁标记，确保 postinstall 执行 native-apply 且不静默回退平铺安装。
+_is_desktop=0
+[ -n "$DESKTOP_APP" ] && _is_desktop=1
+_req_v2="$REQUIRE_V2"
+[ -n "$V2_PACKAGES_DIR" ] && _req_v2=1
+{
+  printf '#!/bin/sh\n'
+  printf 'MYNET_DESKTOP_PKG=%s\n' "$_is_desktop"
+  printf 'MYNET_VERSION=%s\n' "'${VERSION}'"
+  printf 'MYNET_REQUIRE_V2=%s\n' "$_req_v2"
+  tail -n +2 "$SCRIPTS/postinstall"
+} > "$SCRIPTS/postinstall.meta"
+mv "$SCRIPTS/postinstall.meta" "$SCRIPTS/postinstall"
 # 安装期托盘互斥清理（Desktop 与 Lite 不共存双托盘）。
 #
 # ⚠️ 必须插在 postinstall 的 `exit 0` **之前**：直接 `>>` 会追加到 exit 之后，

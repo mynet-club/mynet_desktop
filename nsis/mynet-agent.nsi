@@ -1,4 +1,4 @@
-; mynet-agent.nsi — Windows 安装向导（E-7）
+﻿; mynet-agent.nsi — Windows 安装向导（E-7）
 ;
 ; 产物命名对齐 AGENTS.md §1.5：mynet_agent_{platform}_{arch}_{version}.exe
 ; 用法（由 scripts/build-nsis.sh 调用，也可手工）：
@@ -163,6 +163,14 @@ Section "核心组件（必选）" SEC_CORE
   ; PU20：加固 ProgramData\MyNet ACL（仅 SYSTEM 与 Administrators 完全控制，防普通用户篡改受管载荷）
   nsExec::ExecToLog 'icacls "$APPDATA\MyNet" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
   Pop $0
+!ifdef REQUIRE_V2
+  !ifndef UPDATER_EXE
+    !error "REQUIRE_V2=1 时必须定义 UPDATER_EXE"
+  !endif
+  !ifndef V2_PACKAGES_DIR
+    !error "REQUIRE_V2=1 时必须定义 V2_PACKAGES_DIR"
+  !endif
+!endif
 !ifdef UPDATER_EXE
   SetOutPath "$INSTDIR\bin"
   File "/oname=mynet-updater.exe" "${UPDATER_EXE}"
@@ -244,8 +252,16 @@ Section "立即启动" SEC_START
       FileClose $2
     gw_default:
   !endif
-  nsExec::ExecToLog '"$INSTDIR\bin\mynet.exe" install --gateways "$1" --prefix "$INSTDIR" --home "$APPDATA\MyNet"'
-  Pop $0
+  ; PU20：v2 代际激活后通过 $APPDATA\MyNet\current（NTFS 目录联接）注册 Windows SCM，
+  ; 确保 SCM 真正拉起 active 代际进程并在回滚时跟随切换。
+  IfFileExists "$APPDATA\MyNet\current\bin\mynet.exe" 0 install_flat
+    nsExec::ExecToLog '"$APPDATA\MyNet\current\bin\mynet.exe" install --gateways "$1" --prefix "$APPDATA\MyNet\current" --home "$APPDATA\MyNet"'
+    Pop $0
+    Goto install_done
+  install_flat:
+    nsExec::ExecToLog '"$INSTDIR\bin\mynet.exe" install --gateways "$1" --prefix "$INSTDIR" --home "$APPDATA\MyNet"'
+    Pop $0
+  install_done:
 !ifdef DESKTOP_EXE
   Exec '"$INSTDIR\bin\mynet-desktop.exe"'
 !endif
@@ -264,6 +280,7 @@ Section "Uninstall"
 
   Delete "$INSTDIR\bin\mynet.exe"
   Delete "$INSTDIR\bin\mynetd.exe"
+  Delete "$INSTDIR\bin\mynet-updater.exe"
   Delete "$INSTDIR\bin\mynet_tray.exe"
   Delete "$INSTDIR\bin\mynet-desktop.exe"
   Delete "$INSTDIR\bin\wintun.dll"
@@ -276,6 +293,7 @@ Section "Uninstall"
   Delete "$INSTDIR\share\tips-kb.json"
   Delete "$INSTDIR\share\release-manifest.json"
   Delete "$INSTDIR\share\release-manifest.json.sig"
+  RMDir /r "$INSTDIR\share\v2-packages"
   RMDir  "$INSTDIR\share"
   Delete "$INSTDIR\driver\gnb\bin\wintun.dll"
   Delete "$INSTDIR\driver\gnb\bin\gnb.exe"
@@ -308,8 +326,10 @@ SectionEnd
 ; ── 停安装目录下残余进程（按可执行路径过滤） ──────────────────
 Function StopInstalledProcesses
   FileOpen $0 "$TEMP\mynet-stop-procs.ps1" w
-  FileWrite $0 '$$prefix = "$INSTDIR\bin\*"$\r$\n'
-  FileWrite $0 'Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like $$prefix } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\r$\n'
+  FileWrite $0 '$$p1 = "$INSTDIR\bin\*"$\r$\n'
+  FileWrite $0 '$$p2 = "$APPDATA\MyNet\generations\*"$\r$\n'
+  FileWrite $0 '$$p3 = "$APPDATA\MyNet\current\*"$\r$\n'
+  FileWrite $0 'Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like $$p1 -or $$_.ExecutablePath -like $$p2 -or $$_.ExecutablePath -like $$p3 } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\r$\n'
   FileClose $0
   nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$TEMP\mynet-stop-procs.ps1"'
   Pop $0
@@ -318,8 +338,10 @@ FunctionEnd
 
 Function un.StopInstalledProcesses
   FileOpen $0 "$TEMP\mynet-stop-procs.ps1" w
-  FileWrite $0 '$$prefix = "$INSTDIR\bin\*"$\r$\n'
-  FileWrite $0 'Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like $$prefix } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\r$\n'
+  FileWrite $0 '$$p1 = "$INSTDIR\bin\*"$\r$\n'
+  FileWrite $0 '$$p2 = "$APPDATA\MyNet\generations\*"$\r$\n'
+  FileWrite $0 '$$p3 = "$APPDATA\MyNet\current\*"$\r$\n'
+  FileWrite $0 'Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like $$p1 -or $$_.ExecutablePath -like $$p2 -or $$_.ExecutablePath -like $$p3 } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\r$\n'
   FileClose $0
   nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$TEMP\mynet-stop-procs.ps1"'
   Pop $0

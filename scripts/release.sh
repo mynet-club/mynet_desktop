@@ -197,6 +197,7 @@ build_agent_for() {
     GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet${_ext}" ./cmd/mynet
     GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -tags embed -o "$_stage/mynetd${_ext}" ./cmd/mynetd
     GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "${_slim}${_ext}" ./cmd/mynetd
+    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet-updater${_ext}" ./cmd/mynet-updater
 
     if [ "$_plat" = "windows" ]; then
       GOOS=windows GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet_tray.exe" ./cmd/mynet_tray
@@ -243,12 +244,12 @@ release_windows() {
     else
       (cd "$ROOT/app/src-tauri" && cargo xwin build --release --target x86_64-pc-windows-msvc)
     fi
-    (cd "$ROOT" && make pack-windows-all VERSION="$VERSION" GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" MYNETD_SLIM="$_slim")
+    (cd "$ROOT" && make pack-windows-all VERSION="$VERSION" GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" MYNETD_SLIM="$_slim" UPDATER_EXE="$_stage/mynet-updater.exe" V2_PACKAGES_DIR="${V2_PACKAGES_DIR:-}" REQUIRE_V2="${REQUIRE_V2:-0}")
   else
     echo "▸ [3/4] 打包 Windows（Agent + Lite，已跳过 Desktop）"
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet-lite sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
-    (cd "$ROOT" && GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" sh nsis/build-nsis.sh "$_stage" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" UPDATER_EXE="$_stage/mynet-updater.exe" V2_PACKAGES_DIR="${V2_PACKAGES_DIR:-}" REQUIRE_V2="${REQUIRE_V2:-0}" sh nsis/build-nsis.sh "$_stage" "$VERSION")
   fi
 }
 
@@ -281,11 +282,11 @@ release_darwin() {
 
   echo "▸ [3/4] 打包 macOS (${_a})"
   if [ "$_can_pkg" -eq 1 ] && [ "$SKIP_DESKTOP" -eq 0 ]; then
-    (cd "$ROOT" && make pack-darwin-all ARCH="$_a" VERSION="$VERSION" GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" MYNETD_SLIM="$_slim")
+    (cd "$ROOT" && make pack-darwin-all ARCH="$_a" VERSION="$VERSION" GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" MYNETD_SLIM="$_slim" UPDATER_BIN="$_stage/mynet-updater" V2_PACKAGES_DIR="${V2_PACKAGES_DIR:-}" REQUIRE_V2="${REQUIRE_V2:-0}")
   elif [ "$_can_pkg" -eq 1 ]; then
     (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet-lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
-    (cd "$ROOT" && GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" sh macos/build-pkg.sh "$_stage" "$VERSION")
+    (cd "$ROOT" && GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" UPDATER_BIN="$_stage/mynet-updater" V2_PACKAGES_DIR="${V2_PACKAGES_DIR:-}" REQUIRE_V2="${REQUIRE_V2:-0}" sh macos/build-pkg.sh "$_stage" "$VERSION")
   else
     (cd "$ROOT" && GNB_DIR="$_gnb" PRODUCT=mynet-lite sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" darwin "$_a" "$VERSION")

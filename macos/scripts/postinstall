@@ -33,6 +33,13 @@ chown -R root:wheel "$PREFIX" "$MYNET_HOME" "/Library/Application Support/MyNet"
 # PU19 v2 原生接入：若安装包携带签名 v2 小包与独立 updater，通过 native-apply 激活受保护目录
 # （自动保留兼容的较新小包，并拒绝旧安装器绕过防降级规则；绝不改写已签名的 /Applications/MyNet.app）。
 V2_ROOT="/Library/Application Support/MyNet"
+SERVICE_PREFIX="$PREFIX"
+if [ "${MYNET_REQUIRE_V2:-0}" = "1" ]; then
+  if [ ! -x "$PREFIX/bin/mynet-updater" ] || [ ! -d "$PREFIX/share/v2-packages" ]; then
+    echo "postinstall: v2 安装器缺少 mynet-updater 或 share/v2-packages，拒绝静默平铺安装" >&2
+    exit 1
+  fi
+fi
 if [ -x "$PREFIX/bin/mynet-updater" ] && [ -d "$PREFIX/share/v2-packages" ]; then
   EDITION="mynet-lite"
   [ "${MYNET_DESKTOP_PKG:-0}" = "1" ] && EDITION="mynet"
@@ -43,6 +50,16 @@ if [ -x "$PREFIX/bin/mynet-updater" ] && [ -d "$PREFIX/share/v2-packages" ]; the
       --native-version "${MYNET_VERSION:-}"; then
     echo "postinstall: v2 native-apply 失败（可能是旧安装器降级被拒或签名校验失败）" >&2
     exit 1
+  fi
+  # 统一 /opt/mynet/bin 与 /Library/Application Support/MyNet/bin 入口，
+  # 确保 launchd 与 CLI 均解析同一 active 代际指针。
+  if [ -f "$V2_ROOT/active" ] && [ -x "$V2_ROOT/bin/mynet" ]; then
+    SERVICE_PREFIX="$V2_ROOT"
+    for _p in mynet mynetd gnb gnb_ctl gnb_crypto gnb_es utcd mynet-updater; do
+      if [ -e "$V2_ROOT/bin/$_p" ]; then
+        ln -sfn "$V2_ROOT/bin/$_p" "$PREFIX/bin/$_p"
+      fi
+    done
   fi
 fi
 
@@ -86,12 +103,12 @@ if [ "${MYNET_DESKTOP_PKG:-0}" = "1" ]; then
 fi
 
 export MYNET_HOME
-"$PREFIX/bin/mynet" install --gateways "$GW" --prefix "$PREFIX" --home "$MYNET_HOME"
+"$SERVICE_PREFIX/bin/mynet" install --gateways "$GW" --prefix "$SERVICE_PREFIX" --home "$MYNET_HOME"
 rc=$?
 if [ $rc -ne 0 ]; then
   # 不静默：文件已落地、服务没装配成功，让用户看到确切补救命令
   echo "文件已安装，但服务装配失败（rc=$rc）。请手动执行：" >&2
-  echo "  sudo MYNET_HOME=$MYNET_HOME $PREFIX/bin/mynet install --gateways '$GW' --prefix $PREFIX --home $MYNET_HOME" >&2
+  echo "  sudo MYNET_HOME=$MYNET_HOME '$SERVICE_PREFIX/bin/mynet' install --gateways '$GW' --prefix '$SERVICE_PREFIX' --home '$MYNET_HOME'" >&2
   exit $rc
 fi
 

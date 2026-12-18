@@ -94,8 +94,14 @@ fi
 DESKTOP_EXE=${DESKTOP_EXE:-}
 GNB_DIR=${GNB_DIR:-}
 UTC_DIR=${UTC_DIR:-}
+UPDATER_EXE=${UPDATER_EXE:-}
+V2_PACKAGES_DIR=${V2_PACKAGES_DIR:-}
+REQUIRE_V2=${REQUIRE_V2:-0}
 TIPS_KB_FILE=${TIPS_KB_FILE:-}
 RELEASE_MANIFEST_FILE=${RELEASE_MANIFEST_FILE:-}
+if [ -z "$UPDATER_EXE" ] && [ -f "$SRC/mynet-updater.exe" ]; then
+  UPDATER_EXE="$SRC/mynet-updater.exe"
+fi
 if [ -z "$TIPS_KB_FILE" ] && [ -f "$ROOT/../mynet_ctl/scripts/tips-kb/tips-kb.json" ]; then
   TIPS_KB_FILE="$(cd "$ROOT/../mynet_ctl/scripts/tips-kb" && pwd)/tips-kb.json"
 fi
@@ -112,6 +118,24 @@ if [ -n "$GNB_DIR" ]; then
     exit 1
   fi
   GNB_DIR=$(cd "$GNB_DIR" && pwd)
+fi
+if [ "$REQUIRE_V2" = "1" ] || [ -n "$V2_PACKAGES_DIR" ]; then
+  if [ -z "$UPDATER_EXE" ] || [ ! -f "$UPDATER_EXE" ]; then
+    echo "✗ v2 NSIS 安装器缺少 UPDATER_EXE（mynet-updater.exe）" >&2
+    exit 1
+  fi
+  UPDATER_EXE="$(cd "$(dirname "$UPDATER_EXE")" && pwd)/$(basename "$UPDATER_EXE")"
+  if [ -z "$V2_PACKAGES_DIR" ] || [ ! -d "$V2_PACKAGES_DIR" ]; then
+    echo "✗ v2 NSIS 安装器缺少 V2_PACKAGES_DIR（拒绝静默回退平铺安装）" >&2
+    exit 1
+  fi
+  V2_PACKAGES_DIR=$(cd "$V2_PACKAGES_DIR" && pwd)
+  if ! find "$V2_PACKAGES_DIR" -maxdepth 2 -type f -name '*.manifest.json.sig' | grep -q .; then
+    echo "✗ V2_PACKAGES_DIR 内无签名小包清单 (*.manifest.json.sig): $V2_PACKAGES_DIR" >&2
+    exit 1
+  fi
+elif [ -n "$UPDATER_EXE" ] && [ -f "$UPDATER_EXE" ]; then
+  UPDATER_EXE="$(cd "$(dirname "$UPDATER_EXE")" && pwd)/$(basename "$UPDATER_EXE")"
 fi
 UTC_DIR=$(sh "$ROOT/scripts/resolve-utcd.sh" windows "$arch" "${UTC_BIN_ROOT:-$ROOT/../mynet_utc/bin}")
 
@@ -152,6 +176,15 @@ if [ -n "$RELEASE_MANIFEST_FILE" ] && [ -f "$RELEASE_MANIFEST_FILE" ]; then
   if [ -f "${RELEASE_MANIFEST_FILE}.sig" ]; then
     set -- "$@" -DRELEASE_MANIFEST_SIG="${RELEASE_MANIFEST_FILE}.sig"
   fi
+fi
+if [ -n "$UPDATER_EXE" ] && [ -f "$UPDATER_EXE" ]; then
+  set -- "$@" -DUPDATER_EXE="$UPDATER_EXE"
+fi
+if [ -n "$V2_PACKAGES_DIR" ] && [ -d "$V2_PACKAGES_DIR" ]; then
+  set -- "$@" -DV2_PACKAGES_DIR="$V2_PACKAGES_DIR"
+fi
+if [ "$REQUIRE_V2" = "1" ]; then
+  set -- "$@" -DREQUIRE_V2=1
 fi
 LC_ALL="${LC_ALL:-en_US.UTF-8}" LANG="${LANG:-en_US.UTF-8}" makensis "$@" "$NSI"
 
