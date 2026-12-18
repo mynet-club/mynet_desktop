@@ -437,8 +437,8 @@ pub fn spawn_background_updater<R: Runtime>(app: AppHandle<R>, tray_item: MenuIt
         let api = app.state::<crate::AppState>().api.clone();
         let state = app.state::<Arc<UpdaterState>>().inner().clone();
         for _ in 0..6 {
-            if let Ok(st) = perform_client_hello(&api, &state) {
-                let snap = apply_alignment_status(&state, &st);
+            if perform_client_hello(&api, &state).is_ok() {
+                let snap = state.snapshot();
                 sync_tray_label(Some(&tray_item), &snap);
                 break;
             }
@@ -447,8 +447,8 @@ pub fn spawn_background_updater<R: Runtime>(app: AppHandle<R>, tray_item: MenuIt
 
         std::thread::sleep(INITIAL_CHECK_DELAY);
         loop {
-            if let Ok(st) = perform_client_hello(&api, &state) {
-                let snap = apply_alignment_status(&state, &st);
+            if perform_client_hello(&api, &state).is_ok() {
+                let snap = state.snapshot();
                 sync_tray_label(Some(&tray_item), &snap);
             }
             let should_check = !state.has_prepared();
@@ -643,5 +643,29 @@ mod tests {
         assert_eq!(snap.phase, UpdatePhase::Idle);
         assert_eq!(snap.manifest_aligned, Some(true));
         assert!(snap.misaligned_components.is_empty());
+    }
+
+    #[test]
+    fn local_upgrade_plan_deserializes_real_go_plan_v2_payload() {
+        let raw = r#"{
+            "plan_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "generation": "gen-050-rc14",
+            "channel": "beta",
+            "health": "healthy",
+            "availability": "available",
+            "strategy": "components",
+            "problems": [],
+            "warnings": ["gnb restart required"],
+            "changes": [{"package":"gnb","from":"1.6.9-rc.14","to":"1.6.9-rc.15","restart":["mynet_gnb"]}],
+            "expires_at": "2026-12-21T01:00:00Z",
+            "download_size": 2048,
+            "peak_space": 8192
+        }"#;
+        let plan: LocalUpgradePlanData = serde_json::from_str(raw).expect("deserialize PlanV2");
+        assert_eq!(plan.generation, "gen-050-rc14");
+        assert_eq!(plan.expires_at, "2026-12-21T01:00:00Z");
+        assert_eq!(plan.changes.len(), 1);
+        assert_eq!(plan.changes[0].package, "gnb");
+        assert_eq!(plan.changes[0].restart, vec!["mynet_gnb"]);
     }
 }

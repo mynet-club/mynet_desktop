@@ -737,6 +737,8 @@ pub struct LocalUpgradePlanData {
     #[serde(default)]
     pub changes: Vec<LocalUpgradeChangeData>,
     #[serde(default)]
+    pub expires_at: String,
+    #[serde(default)]
     pub download_size: u64,
     #[serde(default)]
     pub peak_space: u64,
