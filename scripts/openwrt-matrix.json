@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "MyNet OpenWrt 统一发行矩阵单一事实源（区分 sdk_series、OpenWrt target/subtarget、goarch、native_arch/abi、pkg_manager 与扩展名）",
+  "description": "MyNet OpenWrt 统一发行矩阵单一事实源（通用指令集策略：仅维护 x86_64 与 aarch64_generic，后续按需增加通用 armv7；不按芯片厂商拆分 SDK）",
   "series": {
     "23.05": {
       "sdk_version": "23.05.6",
@@ -31,13 +31,13 @@
       "cc_glob": "x86_64-openwrt-linux-musl-gcc",
       "strip_glob": "x86_64-openwrt-linux-musl-strip",
       "series": ["23.05", "24.10", "25.12"],
-      "notes": "x86_64 软路由与虚拟机；bundle_abi 留空以保持与 RC.15 索引/安装器命名完全兼容"
+      "notes": "x86_64 通用软路由与虚拟机"
     },
     {
       "id": "aarch64_generic",
       "priority": "P0",
       "native_arch": "aarch64_generic",
-      "bundle_abi": "aarch64_generic",
+      "bundle_abi": "",
       "goarch": "arm64",
       "libc": "musl",
       "sdk_target": "armsr-armv8",
@@ -45,91 +45,7 @@
       "cc_glob": "aarch64-openwrt-linux-musl-gcc",
       "strip_glob": "aarch64-openwrt-linux-musl-strip",
       "series": ["23.05", "24.10", "25.12"],
-      "notes": "ARM64 通用平台（armsr/armv8、部分 Rockchip/Allwinner 等 aarch64_generic 固件）"
-    },
-    {
-      "id": "aarch64_cortex-a53",
-      "priority": "P0",
-      "native_arch": "aarch64_cortex-a53",
-      "bundle_abi": "aarch64_cortex-a53",
-      "goarch": "arm64",
-      "libc": "musl",
-      "sdk_target": "qualcommax-ipq60xx",
-      "openwrt_target": "qualcommax/ipq60xx",
-      "cc_glob": "aarch64-openwrt-linux-musl-gcc",
-      "strip_glob": "aarch64-openwrt-linux-musl-strip",
-      "series": ["23.05", "24.10", "25.12"],
-      "notes": "主流 ARM64 Cortex-A53 路由器（Qualcomm IPQ60xx/IPQ807x、MediaTek Filogic MT7981/MT7986、Rockchip RK3328 等）"
-    },
-    {
-      "id": "aarch64_cortex-a72",
-      "priority": "P1",
-      "native_arch": "aarch64_cortex-a72",
-      "bundle_abi": "aarch64_cortex-a72",
-      "goarch": "arm64",
-      "libc": "musl",
-      "sdk_target": "bcm27xx-bcm2711",
-      "openwrt_target": "bcm27xx/bcm2711",
-      "cc_glob": "aarch64-openwrt-linux-musl-gcc",
-      "strip_glob": "aarch64-openwrt-linux-musl-strip",
-      "series": ["23.05", "24.10", "25.12"],
-      "notes": "Raspberry Pi 4 / Cortex-A72 路由器（如 NanoPi R4S 等）"
-    },
-    {
-      "id": "aarch64_cortex-a76",
-      "priority": "P1",
-      "native_arch": "aarch64_cortex-a76",
-      "bundle_abi": "aarch64_cortex-a76",
-      "goarch": "arm64",
-      "libc": "musl",
-      "sdk_target": "bcm27xx-bcm2712",
-      "openwrt_target": "bcm27xx/bcm2712",
-      "cc_glob": "aarch64-openwrt-linux-musl-gcc",
-      "strip_glob": "aarch64-openwrt-linux-musl-strip",
-      "series": ["24.10", "25.12"],
-      "notes": "Raspberry Pi 5 / Cortex-A76 路由器（24.10+）"
-    },
-    {
-      "id": "arm_cortex-a7_neon-vfpv4",
-      "priority": "P1",
-      "native_arch": "arm_cortex-a7_neon-vfpv4",
-      "bundle_abi": "arm_cortex-a7_neon-vfpv4",
-      "goarch": "armv7",
-      "libc": "musl",
-      "sdk_target": "ipq40xx-generic",
-      "openwrt_target": "ipq40xx/generic",
-      "cc_glob": "arm-openwrt-linux-muslgnueabi-gcc",
-      "strip_glob": "arm-openwrt-linux-muslgnueabi-strip",
-      "series": ["23.05", "24.10", "25.12"],
-      "notes": "32 位 ARMv7 hardfp 路由器（IPQ40xx / bcm2709 等）"
-    },
-    {
-      "id": "mipsel_24kc",
-      "priority": "P1",
-      "native_arch": "mipsel_24kc",
-      "bundle_abi": "mipsel_24kc",
-      "goarch": "mipsel",
-      "libc": "musl",
-      "sdk_target": "ramips-mt7621",
-      "openwrt_target": "ramips/mt7621",
-      "cc_glob": "mipsel-openwrt-linux-musl-gcc",
-      "strip_glob": "mipsel-openwrt-linux-musl-strip",
-      "series": ["23.05", "24.10", "25.12"],
-      "notes": "MT7621 小端 MIPS 路由器"
-    },
-    {
-      "id": "mips_24kc",
-      "priority": "P1",
-      "native_arch": "mips_24kc",
-      "bundle_abi": "mips_24kc",
-      "goarch": "mips",
-      "libc": "musl",
-      "sdk_target": "ath79-generic",
-      "openwrt_target": "ath79/generic",
-      "cc_glob": "mips-openwrt-linux-musl-gcc",
-      "strip_glob": "mips-openwrt-linux-musl-strip",
-      "series": ["23.05", "24.10", "25.12"],
-      "notes": "ath79 大端 MIPS 路由器"
+      "notes": "ARM64 通用构建（armsr/armv8），二进制兼容所有 ARM64 芯片（Cortex-A53/A55/A72/A76 等）；bundle_abi 留空，opkg 设备安装原生 ipk 时附带 --add-arch aarch64_generic:5 或使用独立 tgz"
     }
   ]
 }

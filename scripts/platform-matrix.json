@@ -92,7 +92,7 @@
         "go": "go",
         "c_gnb": "aarch64-openwrt-linux-musl-gcc",
         "c_utc": "aarch64-openwrt-linux-musl-gcc",
-        "notes": "由 build-v2-openwrt-matrix.sh 按 ABI（aarch64_generic / aarch64_cortex-a53）调度"
+        "notes": "由 build-v2-openwrt-matrix.sh 按通用 ARM64（armsr/armv8 / aarch64_generic）构建，覆盖所有 ARM64 芯片，不按厂商拆分 SDK"
       }
     },
     {
