@@ -117,6 +117,16 @@ def main():
         spec, stage = base / "plan.json", base / "stage"
         spec.write_bytes(release.json_bytes(plan))
         subprocess.run([sys.executable, SCRIPT, "build", "--spec", spec, "--out", stage, "--key", key], check=True)
+        lite = dict(builds)
+        for name in ("mynet-gui", "utc-client"):
+            lite[name] = package(base / name, name, key)
+        lite_spec = base / "lite.json"
+        lite_spec.write_bytes(release.json_bytes(dict(plan, packages=list(lite),
+            bundle=dict(plan["bundle"], edition="mynet-lite", recommended=lite))))
+        subprocess.run([sys.executable, SCRIPT, "build", "--spec", lite_spec, "--out",
+                        base / "lite", "--key", key], check=True)
+        with tarfile.open(base / "lite/installers/mynet-lite_linux_amd64_v1.0.0.tgz") as archive:
+            assert {f"packages/{name}.tgz.sig" for name in lite} <= set(archive.getnames())
         flat = base / "flat"
         flat.mkdir()
         check = [sys.executable, SCRIPT, "check-payload", "--directory", flat,

@@ -164,7 +164,7 @@ def tar_bytes(tar, name, data, mode=0o644):
     tar.addfile(info, io.BytesIO(data))
 
 
-def make_cli_installer(destination, packages):
+def make_linux_installer(destination, packages):
     updater_archive = packages["mynet-updater"]
     with tarfile.open(updater_archive) as updater:
         bootstrap = updater.extractfile("bin/mynet-updater").read()
@@ -229,9 +229,9 @@ def stage_bundle(plan, output, spec_dir, packages, key_id, sign):
         artifact = installers / source.name
         shutil.copyfile(source, artifact)
     else:
-        require(edition == "mynet-cli" and os_name == "linux", "This target requires a built native installer")
-        artifact = installers / f"mynet-cli_linux_{arch}_v{version}.tgz"
-        make_cli_installer(artifact, bundled)
+        require(edition in ("mynet-cli", "mynet-lite") and os_name == "linux", "This target requires a built native installer")
+        artifact = installers / f"{edition}_linux_{arch}_v{version}.tgz"
+        make_linux_installer(artifact, bundled)
     require(re.fullmatch(r"[A-Za-z0-9.+_-]+", artifact.name), "Invalid installer filename")
     url = f"/d/v2/{edition}/installers/{artifact.name}"
     item = dict(kind=artifact.suffix[1:], file=artifact.name, url=url, signature_ref=url + ".sig",
