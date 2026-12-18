@@ -22,13 +22,29 @@ if [ ! -x "$BIN" ]; then
   exit 1
 fi
 
-install -d -m 0755 /var/log/mynet
+install -d -m 0755 /var/log/mynet "/Library/Application Support/MyNet"
 install -d -m 0700 "$MYNET_HOME/conf" "$MYNET_HOME/conf/local" "$MYNET_HOME/var"
 # 离线知识库基线：首次安装或升级时将随包携带的 tips-kb.json 落盘到 conf/local/tips_kb.json（断网可用）
 if [ -f "$PREFIX/share/tips-kb.json" ]; then
   install -m 0600 "$PREFIX/share/tips-kb.json" "$MYNET_HOME/conf/local/tips_kb.json"
 fi
-chown -R root:wheel "$PREFIX" "$MYNET_HOME" /var/log/mynet 2>/dev/null || true
+chown -R root:wheel "$PREFIX" "$MYNET_HOME" "/Library/Application Support/MyNet" /var/log/mynet 2>/dev/null || true
+
+# PU19 v2 原生接入：若安装包携带签名 v2 小包与独立 updater，通过 native-apply 激活受保护目录
+# （自动保留兼容的较新小包，并拒绝旧安装器绕过防降级规则；绝不改写已签名的 /Applications/MyNet.app）。
+V2_ROOT="/Library/Application Support/MyNet"
+if [ -x "$PREFIX/bin/mynet-updater" ] && [ -d "$PREFIX/share/v2-packages" ]; then
+  EDITION="mynet-lite"
+  [ "${MYNET_DESKTOP_PKG:-0}" = "1" ] && EDITION="mynet"
+  if ! MYNET_HOME="$MYNET_HOME" "$PREFIX/bin/mynet-updater" native-apply \
+      --from-dir "$PREFIX/share/v2-packages" \
+      --root "$V2_ROOT" \
+      --edition "$EDITION" \
+      --native-version "${MYNET_VERSION:-}"; then
+    echo "postinstall: v2 native-apply 失败（可能是旧安装器降级被拒或签名校验失败）" >&2
+    exit 1
+  fi
+fi
 
 # gateways 解析顺序（升级不换网络入口；先读旧 plist 再清理）
 GW=""

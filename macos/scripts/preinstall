@@ -8,7 +8,7 @@
 # legacy `com.mynet.mynetd`（历史版本写的）。迁移期两者可能并存。
 set -u
 
-for LABEL in club.mynet.mynetd com.mynet.mynetd; do
+for LABEL in club.mynet.mynetd com.mynet.mynetd club.mynet.gnb club.mynet.utcd club.mynet.utc-edge; do
   launchctl bootout "system/${LABEL}" 2>/dev/null || true
   launchctl unload "/Library/LaunchDaemons/${LABEL}.plist" 2>/dev/null || true
 done

@@ -1,4 +1,4 @@
-﻿; mynet-agent.nsi — Windows 安装向导（E-7）
+; mynet-agent.nsi — Windows 安装向导（E-7）
 ;
 ; 产物命名对齐 AGENTS.md §1.5：mynet_agent_{platform}_{arch}_{version}.exe
 ; 用法（由 scripts/build-nsis.sh 调用，也可手工）：
@@ -85,13 +85,19 @@ Section "核心组件（必选）" SEC_CORE
   ; SetShellVarContext all 之后 $APPDATA = C:\ProgramData（机器级）。
   SetShellVarContext all
 
-  ; 覆盖升级前先停旧版 mynetd 服务与 $INSTDIR\bin\* 下残余进程（如 mynet_tray），
-  ; 避免 Windows 锁文件导致覆写 mynetd.exe/mynet_tray.exe 失败。
+  ; 覆盖升级前先停旧版受管服务与 $INSTDIR\bin\* 下残余进程（如 mynet_tray/gnb/utcd），
+  ; 避免 Windows 锁文件（EXE/DLL/wintun.dll）导致覆写失败或混代。
   ; 按可执行路径过滤，禁止按进程名强杀。
   nsExec::ExecToLog 'sc stop ${SVC_NAME}'
   Pop $0
+  nsExec::ExecToLog 'sc stop mynet_gnb'
+  Pop $0
+  nsExec::ExecToLog 'sc stop utcd'
+  Pop $0
+  nsExec::ExecToLog 'sc stop utc-edge'
+  Pop $0
   Call StopInstalledProcesses
-  Sleep 800
+  Sleep 1000
 
   ; 清理旧版 driver\gnb\bin 遗留（D4-E 后 gnb 与 wintun.dll 统一落 $INSTDIR\bin）
   Delete "$INSTDIR\driver\gnb\bin\wintun.dll"
@@ -154,6 +160,27 @@ Section "核心组件（必选）" SEC_CORE
   CreateDirectory "$APPDATA\MyNet\conf\local"
   CreateDirectory "$APPDATA\MyNet\var"
   CreateDirectory "$INSTDIR\etc"
+  ; PU20：加固 ProgramData\MyNet ACL（仅 SYSTEM 与 Administrators 完全控制，防普通用户篡改受管载荷）
+  nsExec::ExecToLog 'icacls "$APPDATA\MyNet" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+  Pop $0
+!ifdef UPDATER_EXE
+  SetOutPath "$INSTDIR\bin"
+  File "/oname=mynet-updater.exe" "${UPDATER_EXE}"
+!endif
+!ifdef V2_PACKAGES_DIR
+  SetOutPath "$INSTDIR\share\v2-packages"
+  File /r "${V2_PACKAGES_DIR}\*.*"
+  ; 调用独立 mynet-updater native-apply 激活受保护代际（保留兼容较新小包，拒绝非法降级）
+  !ifdef DESKTOP_EXE
+    nsExec::ExecToLog '"$INSTDIR\bin\mynet-updater.exe" native-apply --from-dir "$INSTDIR\share\v2-packages" --root "$APPDATA\MyNet" --edition mynet --native-version "${VERSION}"'
+  !else
+    nsExec::ExecToLog '"$INSTDIR\bin\mynet-updater.exe" native-apply --from-dir "$INSTDIR\share\v2-packages" --root "$APPDATA\MyNet" --edition mynet-lite --native-version "${VERSION}"'
+  !endif
+  Pop $0
+  StrCmp $0 "0" +3
+    MessageBox MB_ICONSTOP "MyNet v2 组件校验或防降级检查失败（退出码 $0），已保留原安装状态。"
+    Abort
+!endif
 !ifdef TIPS_KB_FILE
   ; 首次安装与升级立即可用的离线 tips-kb 基线
   CopyFiles /SILENT "$INSTDIR\share\tips-kb.json" "$APPDATA\MyNet\conf\local\tips_kb.json"
