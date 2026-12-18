@@ -185,8 +185,9 @@ Section "核心组件（必选）" SEC_CORE
     nsExec::ExecToLog '"$INSTDIR\bin\mynet-updater.exe" native-apply --from-dir "$INSTDIR\share\v2-packages" --root "$APPDATA\MyNet" --edition mynet-lite --native-version "${VERSION}"'
   !endif
   Pop $0
-  StrCmp $0 "0" +3
-    MessageBox MB_ICONSTOP "MyNet v2 组件校验或防降级检查失败（退出码 $0），已保留原安装状态。"
+  StrCmp $0 "0" +4
+    SetErrorLevel 2
+    MessageBox MB_ICONSTOP "MyNet v2 组件校验或防降级检查失败（退出码 $0），请检查服务状态。" /SD IDOK
     Abort
 !endif
 !ifdef TIPS_KB_FILE
@@ -262,6 +263,10 @@ Section "立即启动" SEC_START
     nsExec::ExecToLog '"$INSTDIR\bin\mynet.exe" install --gateways "$1" --prefix "$INSTDIR" --home "$APPDATA\MyNet"'
     Pop $0
   install_done:
+  StrCmp $0 "0" +4
+    SetErrorLevel 3
+    MessageBox MB_ICONSTOP "MyNet 服务安装失败（退出码 $0）。" /SD IDOK
+    Abort
 !ifdef DESKTOP_EXE
   Exec '"$INSTDIR\bin\mynet-desktop.exe"'
 !endif
