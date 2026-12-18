@@ -11,9 +11,9 @@
 #   sh scripts/build-v2-platform-matrix.sh --version 0.5.0-rc.16 --os linux --arch "amd64 arm64" --packages "mynet-agent mynet-updater gnb" --out /tmp/plat-out --key /path/to/key
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 MATRIX_JSON="$SCRIPT_DIR/platform-matrix.json"
-WORKSPACE_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+WORKSPACE_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd)
 
 VERSION=""
 UPDATER_VERSION=""

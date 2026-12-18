@@ -13,9 +13,9 @@
 #   sh scripts/build-v2-openwrt-matrix.sh --version 0.5.0-rc.16 --series "23.05 24.10 25.12" --priority P0 --skip-missing-sdk --out /tmp/owrt-out --key /path/to/key
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 MATRIX_JSON="$SCRIPT_DIR/openwrt-matrix.json"
-WORKSPACE_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+WORKSPACE_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd)
 
 VERSION=""
 UPDATER_VERSION=""
