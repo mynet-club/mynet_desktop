@@ -36,6 +36,31 @@ def require(valid, message):
         raise ValueError(message)
 
 
+def parse_semver(version):
+    m = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", version)
+    require(m is not None, f"Invalid SemVer 2.0.0 version: {version}")
+    core = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    pre = []
+    if m.group(4):
+        for part in m.group(4).split("."):
+            pre.append((0, int(part)) if part.isdigit() else (1, part))
+    return core, pre
+
+
+def semver_gte(left, right):
+    lc, lp = parse_semver(left)
+    rc, rp = parse_semver(right)
+    if lc != rc:
+        return lc > rc
+    if not lp and not rp:
+        return True
+    if not lp:
+        return True
+    if not rp:
+        return False
+    return lp >= rp
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -275,14 +300,20 @@ def stage_single_bundle(plan, bundle, output, spec_dir, packages, key_id, sign, 
     optional = bundle.get("optional_packages", {})
     require(set(recommended) == default and not (set(recommended) & set(optional)),
             f"Bundle {edition}/{os_name}/{arch} must choose one build ID for each edition component")
-    bundled, entries = {}, {}
+    bundled, entries, resolved = {}, {}, {}
     for product, build_id in (recommended | optional).items():
         candidate, archive = packages[product, build_id]
         require(target_matches_bundle(candidate["target"], target),
                 f"Wrong bundle target for {product} ({build_id})")
         require(not (candidate.get("paused") or candidate.get("revoked")), f"Unavailable package {product}")
         bundled[product] = archive
+        resolved[product] = candidate
         entries[product] = {field: candidate[field] for field in REF}
+    updater_ver = resolved["mynet-updater"]["version"]
+    for product, candidate in resolved.items():
+        min_upd = candidate.get("install", {}).get("min_updater_version", "1.0.0")
+        require(semver_gte(updater_ver, min_upd),
+                f"Bundle {edition}/{os_name}/{arch}: {product} requires min_updater_version>={min_upd}, got mynet-updater={updater_ver}")
     document = identity(plan | {"sequence": bundle["sequence"]}, {"edition": edition}, key_id)
     document.update(release_version=version, target=target, recommended={k: entries[k] for k in recommended})
     if optional:
@@ -571,11 +602,15 @@ def stage_entries(stage, verify):
     seen_installers = set()
     for bpath in bundle_paths:
         bundle = read_signed(bpath, BUNDLE, verify)
+        updater_ver = bundle["recommended"]["mynet-updater"]["version"]
         for group in ("recommended", "optional_packages"):
             for product, ref in bundle.get(group, {}).items():
                 candidate, _ = all_items[product, ref["build_id"]]
                 require(ref == {key: candidate[key] for key in REF},
                         f"Bundle {bpath} uses a different build for {product}")
+                min_upd = candidate.get("install", {}).get("min_updater_version", "1.0.0")
+                require(semver_gte(updater_ver, min_upd),
+                        f"Bundle {bpath}: {product} requires min_updater_version>={min_upd}, got mynet-updater={updater_ver}")
         for item in bundle["installers"]:
             require(Path(item["file"]).name == item["file"]
                     and item["url"] == f'/d/v2/{bundle["edition"]}/installers/{item["file"]}'

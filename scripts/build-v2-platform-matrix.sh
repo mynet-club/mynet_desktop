@@ -16,6 +16,9 @@ MATRIX_JSON="$SCRIPT_DIR/platform-matrix.json"
 WORKSPACE_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 
 VERSION=""
+UPDATER_VERSION=""
+GNB_VERSION=""
+UTC_VERSION=""
 CHANNEL="beta"
 OS_FILTER=""
 ARCH_FILTER=""
@@ -27,6 +30,9 @@ PLAN_ONLY=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --version) VERSION="$2"; shift 2 ;;
+    --updater-version) UPDATER_VERSION="$2"; shift 2 ;;
+    --gnb-version) GNB_VERSION="$2"; shift 2 ;;
+    --utc-version) UTC_VERSION="$2"; shift 2 ;;
     --channel) CHANNEL="$2"; shift 2 ;;
     --os) OS_FILTER="$2"; shift 2 ;;
     --arch|--arches) ARCH_FILTER="$2"; shift 2 ;;
@@ -57,12 +63,13 @@ else
 fi
 VERSION="${VERSION#v}"
 
-export MATRIX_JSON SCRIPT_DIR WORKSPACE_ROOT VERSION CHANNEL OS_FILTER ARCH_FILTER PKG_FILTER OUT_DIR KEY_FILE PLAN_ONLY
+export MATRIX_JSON SCRIPT_DIR WORKSPACE_ROOT VERSION UPDATER_VERSION GNB_VERSION UTC_VERSION CHANNEL OS_FILTER ARCH_FILTER PKG_FILTER OUT_DIR KEY_FILE PLAN_ONLY
 
 exec python3 - << 'PYEOF'
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -72,6 +79,26 @@ script_dir = Path(os.environ["SCRIPT_DIR"])
 workspace = Path(os.environ["WORKSPACE_ROOT"])
 version = os.environ["VERSION"]
 channel = os.environ["CHANNEL"]
+
+def resolve_component_versions(ws: Path, bundle_ver: str) -> dict:
+    gen_go = (ws / "mynet_agent/mynet/upgrade/generation_v2.go").read_text(encoding="utf-8")
+    m = re.search(r'^const\s+UpdaterVersionV2\s*=\s*"([^"]+)"', gen_go, re.M)
+    if not m:
+        sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
+    updater_ver = os.environ.get("UPDATER_VERSION", "").lstrip("v") or m.group(1)
+    gnb_base = (ws / "mynet_gnb/version").read_text(encoding="utf-8").strip()
+    gnb_ver = os.environ.get("GNB_VERSION", "").lstrip("v") or gnb_base
+    utc_base = (ws / "mynet_utc/VERSION").read_text(encoding="utf-8").strip()
+    prerelease = "-" + bundle_ver.split("-", 1)[1] if "-" in bundle_ver else ""
+    utc_ver = os.environ.get("UTC_VERSION", "").lstrip("v") or (utc_base + prerelease)
+    return {
+        "mynet-agent": bundle_ver,
+        "mynet-updater": updater_ver,
+        "gnb": gnb_ver,
+        "utc-client": utc_ver,
+    }
+
+component_versions = resolve_component_versions(workspace, version)
 os_filter = [x for x in os.environ["OS_FILTER"].replace(",", " ").split() if x]
 arch_filter = [x for x in os.environ["ARCH_FILTER"].replace(",", " ").split() if x]
 pkg_filter = [x for x in os.environ["PKG_FILTER"].replace(",", " ").split() if x]
@@ -100,7 +127,8 @@ def tool_status(name: str) -> str:
     return "OK" if shutil.which(name) else "MISSING"
 
 if plan_only:
-    print(f"MyNet 全平台 AMD64/ARM64 构建矩阵计划 (version={version}, channel={channel})")
+    cv = ", ".join(f"{k}={v}" for k, v in component_versions.items())
+    print(f"MyNet 全平台 AMD64/ARM64 构建矩阵计划 (bundle={version}, channel={channel}, components: {cv})")
     print("-" * 110)
     print(f"{'OS':<9} {'ARCH':<7} {'LIBC':<8} {'C_GNB':<30} {'C_UTC':<30} {'PACKAGES'}")
     print("-" * 110)
@@ -137,8 +165,9 @@ for t, pkgs in targets:
         if pout.exists():
             shutil.rmtree(pout)
         pout.parent.mkdir(parents=True, exist_ok=True)
+        pkg_ver = component_versions.get(pkg, version)
         env = os.environ | {
-            "VERSION": version,
+            "VERSION": pkg_ver,
             "PACKAGE_PLATFORM": t["os"],
             "PACKAGE_ARCH": t["arch"],
             "PACKAGE_LIBC": t["libc"],
@@ -147,7 +176,7 @@ for t, pkgs in targets:
             "PACKAGE_KEY_FILE": str(key_file),
         }
         cmd = ["sh", str(package_v2), pkg]
-        print(f"+ ({repo}) {' '.join(cmd)} [{t['os']}/{t['arch']}]", flush=True)
+        print(f"+ ({repo}) {' '.join(cmd)} [{t['os']}/{t['arch']} version={pkg_ver}]", flush=True)
         subprocess.run(cmd, cwd=str(repo), env=env, check=True)
         built_packages.append(str(pout.relative_to(out_dir)))
 
@@ -157,6 +186,8 @@ if openwrt_delegated:
     cmd = [
         "sh", str(script_dir / "build-v2-openwrt-matrix.sh"),
         "--version", version,
+        "--updater-version", component_versions["mynet-updater"],
+        "--gnb-version", component_versions["gnb"],
         "--channel", channel,
         "--arch", owrt_arches,
         "--priority", "P0",

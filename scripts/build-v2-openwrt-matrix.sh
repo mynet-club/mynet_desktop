@@ -18,6 +18,8 @@ MATRIX_JSON="$SCRIPT_DIR/openwrt-matrix.json"
 WORKSPACE_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 
 VERSION=""
+UPDATER_VERSION=""
+GNB_VERSION=""
 CHANNEL="beta"
 SERIES_FILTER=""
 ARCH_FILTER=""
@@ -32,6 +34,8 @@ SKIP_MISSING_SDK=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --version) VERSION="$2"; shift 2 ;;
+    --updater-version) UPDATER_VERSION="$2"; shift 2 ;;
+    --gnb-version) GNB_VERSION="$2"; shift 2 ;;
     --channel) CHANNEL="$2"; shift 2 ;;
     --series) SERIES_FILTER="$2"; shift 2 ;;
     --arch|--arches) ARCH_FILTER="$2"; shift 2 ;;
@@ -75,7 +79,7 @@ if [ "$PKG_RELEASE" -lt 1000 ]; then
   exit 1
 fi
 
-export MATRIX_JSON VERSION CHANNEL SERIES_FILTER ARCH_FILTER PRIORITY_FILTER
+export MATRIX_JSON VERSION UPDATER_VERSION GNB_VERSION CHANNEL SERIES_FILTER ARCH_FILTER PRIORITY_FILTER
 export OUT_DIR KEY_FILE SDK_ROOT WORKSPACE_ROOT PKG_RELEASE PLAN_ONLY SKIP_MISSING_SDK
 
 exec python3 - << 'PYEOF'
@@ -83,6 +87,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -147,8 +152,19 @@ for tgt in matrix["targets"]:
 if not cells:
     sys.exit("✗ 过滤条件未匹配任何 OpenWrt 矩阵目标")
 
+gen_go = (workspace / "mynet_agent/mynet/upgrade/generation_v2.go").read_text(encoding="utf-8")
+m_upd = re.search(r'^const\s+UpdaterVersionV2\s*=\s*"([^"]+)"', gen_go, re.M)
+if not m_upd:
+    sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
+component_versions = {
+    "mynet-agent": version,
+    "mynet-updater": os.environ.get("UPDATER_VERSION", "").lstrip("v") or m_upd.group(1),
+    "gnb": os.environ.get("GNB_VERSION", "").lstrip("v") or (workspace / "mynet_gnb/version").read_text(encoding="utf-8").strip(),
+}
+
 if plan_only:
-    print(f"OpenWrt 发行矩阵计划 (version={version}, channel={channel}, pkg_release=r{pkg_release}, sdk_root={sdk_root})")
+    cv = ", ".join(f"{k}={v}" for k, v in component_versions.items())
+    print(f"OpenWrt 发行矩阵计划 (bundle={version}, channel={channel}, pkg_release=r{pkg_release}, components: {cv}, sdk_root={sdk_root})")
     print(f"总计单元: {len(cells)} | 共享二进制组 (series, goarch): {len({(c['series'], c['goarch']) for c in cells})}")
     print("-" * 116)
     print(f"{'PRI':<4} {'SERIES':<7} {'GOARCH':<7} {'NATIVE_ARCH':<24} {'SDK_TARGET':<20} {'EXT':<4} {'SDK':<7} {'INSTALLER'}")
@@ -206,7 +222,6 @@ for c in cells:
         strip = find_tool(sdk_dir, c["strip_glob"])
         staging_dir = str(sdk_dir / "staging_dir")
         base_env = os.environ | {
-            "VERSION": version,
             "PACKAGE_PLATFORM": "openwrt",
             "PACKAGE_ARCH": c["goarch"],
             "PACKAGE_LIBC": c["libc"],
@@ -220,6 +235,7 @@ for c in cells:
         for prod, repo in (("mynet-agent", agent_repo), ("mynet-updater", agent_repo), ("gnb", gnb_repo)):
             pout = sdir / prod
             penv = dict(base_env)
+            penv["VERSION"] = component_versions[prod]
             penv["PACKAGE_OUTPUT"] = str(pout)
             if prod == "gnb":
                 penv["PACKAGE_CC"] = str(cc)

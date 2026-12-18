@@ -380,7 +380,58 @@ def main():
         assert "mynet-cli_openwrt_arm64_sdk-24.10_aarch64_cortex-a53_v1.2.0.tgz" in inst_names
         assert "mynet-cli_openwrt_arm64_sdk-24.10_aarch64_generic_v1.2.0.ipk" in inst_names
         assert "mynet-cli_openwrt_arm64_sdk-24.10_aarch64_generic_v1.2.0.tgz" in inst_names
-    print("PU09 staged bundle, multi-platform coexistence, multi-ABI OpenWrt, interrupted publish, and tamper tests passed")
+
+        # Independent component version & min_updater_version regression:
+        # 1) Bundle 0.5.0-rc.16 must reject mynet-updater=0.5.0-rc.16 when min_updater_version=1.0.0.
+        bad_upd_sub, bad_upd_bid = pkg_for("bad-upd-rc16", "mynet-updater", TARGET, ver="0.5.0-rc.16")
+        bad_agent_sub, bad_agent_bid = pkg_for("ok-agent-rc16", "mynet-agent", TARGET, ver="0.5.0-rc.16")
+        bad_gnb_sub, bad_gnb_bid = pkg_for("ok-gnb-169", "gnb", TARGET, ver="1.6.9")
+        bad_plan = {
+            "packages": [bad_upd_sub, bad_agent_sub, bad_gnb_sub],
+            "sequence": 1, "channel": "beta",
+            "issued_at": "2026-12-18T00:00:00Z", "expires_at": "2026-12-25T00:00:00Z",
+            "bundle": {
+                "edition": "mynet-cli", "target": TARGET, "release_version": "0.5.0-rc.16", "sequence": 1,
+                "recommended": {"mynet-agent": bad_agent_bid, "gnb": bad_gnb_bid, "mynet-updater": bad_upd_bid},
+            },
+        }
+        bad_spec = base / "bad-updater.json"
+        bad_spec.write_bytes(release.json_bytes(bad_plan))
+        bad_res = subprocess.run([sys.executable, SCRIPT, "build", "--spec", bad_spec, "--out", base / "bad-stage", "--key", key], capture_output=True)
+        assert bad_res.returncode != 0 and b"min_updater_version" in bad_res.stderr, bad_res.stderr
+
+        # 2) Bundle 0.5.0-rc.16 with independent updater (1.1.1) and gnb (1.6.9) passes build + verify-stage.
+        good_upd_sub, good_upd_bid = pkg_for("ok-upd-111", "mynet-updater", TARGET, ver="1.1.1")
+        good_plan = dict(bad_plan, packages=[good_upd_sub, bad_agent_sub, bad_gnb_sub],
+                         bundle=dict(bad_plan["bundle"], recommended={
+                             "mynet-agent": bad_agent_bid, "gnb": bad_gnb_bid, "mynet-updater": good_upd_bid,
+                         }))
+        good_spec, good_stage = base / "good-rc16.json", base / "good-rc16-stage"
+        good_spec.write_bytes(release.json_bytes(good_plan))
+        subprocess.run([sys.executable, SCRIPT, "build", "--spec", good_spec, "--out", good_stage, "--key", key], check=True)
+        subprocess.run([sys.executable, SCRIPT, "verify-stage", "--stage", good_stage, "--pub", public], check=True)
+
+        # 3) Matrix plan scripts must resolve independent component versions (never stamping bundle 0.5.0-rc.16 onto updater/gnb/utc).
+        plat_plan = subprocess.check_output(
+            ["sh", str(SCRIPT.with_name("build-v2-platform-matrix.sh")), "--plan", "--version", "0.5.0-rc.16"],
+            text=True,
+        )
+        assert "mynet-agent=0.5.0-rc.16" in plat_plan, plat_plan
+        assert "mynet-updater=1.1.1" in plat_plan, plat_plan
+        assert "gnb=1.6.9" in plat_plan, plat_plan
+        assert "utc-client=1.3.0-rc.16" in plat_plan, plat_plan
+        owrt_plan = subprocess.check_output(
+            ["sh", str(SCRIPT.with_name("build-v2-openwrt-matrix.sh")), "--plan", "--version", "0.5.0-rc.16"],
+            text=True,
+        )
+        assert "mynet-updater=1.1.1" in owrt_plan and "gnb=1.6.9" in owrt_plan, owrt_plan
+
+        # 4) OpenWrt native revision 2.2.0-r26121811 sorts < 2.2.0 in SemVer 2.0.0.
+        assert not release.semver_gte("2.2.0-r26121811", "2.2.0")
+        assert release.semver_gte("1.1.1", "1.0.0")
+        assert release.semver_gte("1.6.9", "1.6.9-rc.15")
+        assert release.semver_gte("1.3.0-rc.16", "1.3.0-rc.15")
+    print("PU09 staged bundle, multi-platform coexistence, multi-ABI OpenWrt, version separation, interrupted publish, and tamper tests passed")
 
 
 if __name__ == "__main__":
