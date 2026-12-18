@@ -224,7 +224,18 @@ for c in cells:
             if prod == "gnb":
                 penv["PACKAGE_CC"] = str(cc)
                 penv["PACKAGE_STRIP"] = str(strip)
-                penv["PACKAGE_LDFLAGS"] = "-static-libgcc"
+                ldflags = ["-static-libgcc"]
+                zlib_base = sdk_root / "zlib" / c["sdk_version"]
+                for cand_name in (c["native_arch"], c["sdk_target"], "aarch64_generic" if c["goarch"] == "arm64" else c["goarch"]):
+                    for sub in ("usr/lib", "lib"):
+                        zdir = zlib_base / cand_name / sub
+                        if (zdir / "libz.a").is_file():
+                            ldflags.append(f"-L{zdir}")
+                            break
+                    else:
+                        continue
+                    break
+                penv["PACKAGE_LDFLAGS"] = " ".join(ldflags)
             run_cmd(["sh", str(agent_repo / "scripts/package-v2.sh"), prod], repo, penv)
             cand = json.loads((pout / "candidate.json").read_text(encoding="utf-8"))
             pkg_dirs[prod] = {"dir": pout, "build_id": cand["build_id"]}
