@@ -1,16 +1,16 @@
 {
   "schema": 2,
-  "product_version": "v0.5.0-rc.13",
+  "product_version": "v0.5.0-rc.15",
   "agent": {
-    "commit": "580344899852fc5ee8f7d059bb1b5e978fd82902"
+    "commit": "6377bc7624babeaa8f6362a3f0aeb8d188d82561"
   },
   "gui": {
-    "commit": "51dfb664fa9ae8fadf2eab2154f9b6047cad315e"
+    "commit": "3702ea5223afedae628133484c933057b99f6f5b"
   },
   "gnb": {
     "version": "1.6.9",
-    "ref": "cd2e97748273ca2d2eaf96cac3e3f09557a5be2e",
-    "commit": "cd2e977"
+    "ref": "9dd71bccaceb539b1ea863cdfc3fdc99bdcd8b0c",
+    "commit": "9dd71bc"
   },
   "utcd": {
     "commit": "be30a6c7232f90909dc37728f4417a92d42685ba",

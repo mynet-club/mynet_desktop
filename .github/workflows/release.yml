@@ -83,7 +83,6 @@ jobs:
       TAURI_SIGNING_PRIVATE_KEY_PATH: /opt/secrets/mynet-release-signing/tauri.key
       UTC_ARTIFACTS: /opt/mynet-club/artifacts/utcd
       UTC_REQUIRED: "1"
-      PREBUILT_MACOS_APP: /opt/mynet-club/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout mynet_desktop
@@ -235,21 +234,9 @@ jobs:
           fi
           echo "✓ tips-kb.json 基线校验通过: $KB_VER ($ACTUAL_SHA)"
 
-      - name: Stage prebuilt MyNet Desktop.app (darwin)
+      - name: Build signed macOS Desktop on the Linux runner
         if: steps.r.outputs.build_darwin == 'true'
-        run: |
-          set -euo pipefail
-          if [ ! -d "$PREBUILT_MACOS_APP" ]; then
-            echo "✗ 缺少预置 macOS Desktop 壳: $PREBUILT_MACOS_APP" >&2
-            echo "  请在本机 Mac 编好 MyNet Desktop.app 并同步到 192.168.100.20 该路径" >&2
-            exit 1
-          fi
-          DST="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/release/bundle/macos/MyNet Desktop.app"
-          mkdir -p "$(dirname "$DST")"
-          rm -rf "$DST"
-          cp -a "$PREBUILT_MACOS_APP" "$DST"
-          chmod +x "$DST/Contents/MacOS/"*
-          ls -la "$DST/Contents/MacOS/"
+        run: sh mynet_desktop/scripts/build-darwin-app.sh
 
       - name: Verify release version & release-lock.json HEAD consistency (D05)
         run: |

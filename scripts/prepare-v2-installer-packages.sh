@@ -15,7 +15,7 @@ ARCH=""
 VERSION=""
 GNB_VERSION=""
 GNB_BASELINE=""
-UPDATER_VERSION="${UPDATER_VERSION:-1.0.0}"
+UPDATER_VERSION="${UPDATER_VERSION:-}"
 CHANNEL="${PACKAGE_CHANNEL:-}"
 AGENT_DIR="${AGENT_DIR:-$ROOT/../mynet_agent}"
 GUI_DIR="${GUI_DIR:-$ROOT/../mynet_gui}"
@@ -84,7 +84,10 @@ if [ -z "$GNB_VER_BARE" ] || [ "$GNB_VER_BARE" = "unknown" ]; then
   exit 1
 fi
 
+actual_updater=$(awk -F'"' '/^const UpdaterVersionV2 = / {print $2}' "$AGENT_DIR/mynet/upgrade/generation_v2.go")
 UPDATER_VER_BARE="${UPDATER_VERSION#v}"
+[ -n "$UPDATER_VER_BARE" ] || UPDATER_VER_BARE=$actual_updater
+[ -n "$actual_updater" ] && [ "$UPDATER_VER_BARE" = "$actual_updater" ] || { echo "UpdaterVersionV2 mismatch" >&2; exit 1; }
 AGENT_DIR=$(cd "$AGENT_DIR" && pwd)
 GUI_DIR=$(cd "$GUI_DIR" && pwd)
 GNB_BIN_DIR=$(cd "$GNB_BIN_DIR" && pwd)

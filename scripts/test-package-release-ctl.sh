@@ -63,6 +63,10 @@ until curl -fsS --max-time 2 "$base/d/v2/bundles.json" >/dev/null 2>&1; do
     if [ "$i" -eq 30 ]; then tail -n 20 "$scratch/server.log" >&2; exit 1; fi
     sleep 1
 done
+# A fresh SQLite instance lacks immutable builds retained in a successor index.
+if [ -n "${PU09_PREVIOUS_STAGE:-}" ]; then
+    sh "$script_dir/publish-ctl-release.sh" --package-v2 --stage "$PU09_PREVIOUS_STAGE" --ctl "$base" --pub "$pub"
+fi
 for attempt in 1 2; do
     if ! sh "$script_dir/publish-ctl-release.sh" --package-v2 --stage "$stage" --ctl "$base" --pub "$pub"; then
         tail -n 28 "$scratch/server.log" >&2

@@ -268,6 +268,7 @@ Section "立即启动" SEC_START
     MessageBox MB_ICONSTOP "MyNet 服务安装失败（退出码 $0）。" /SD IDOK
     Abort
 !ifdef DESKTOP_EXE
+  IfSilent +2
   Exec '"$INSTDIR\bin\mynet-desktop.exe"'
 !endif
 SectionEnd
