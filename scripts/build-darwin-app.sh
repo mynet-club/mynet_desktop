@@ -6,7 +6,8 @@ cd "$root/app/src-tauri"
 target=aarch64-apple-darwin
 export PATH="/opt/osxcross/bin:$PATH"
 export CC_aarch64_apple_darwin=oa64-clang CXX_aarch64_apple_darwin=oa64-clang++
-export AR_aarch64_apple_darwin=$(command -v aarch64-apple-darwin25.5-ar)
+AR_aarch64_apple_darwin=$(command -v aarch64-apple-darwin25.5-ar)
+export AR_aarch64_apple_darwin
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=oa64-clang
 export SDKROOT=/opt/osxcross/SDK/MacOSX26.5.sdk MACOSX_DEPLOYMENT_TARGET=13.0
 rustup target add "$target"

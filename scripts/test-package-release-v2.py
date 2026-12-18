@@ -149,6 +149,16 @@ def main():
             assert b"install --from-dir" in installer.extractfile("install.sh").read()
             assert {f"packages/{p}.tgz.sig" for p in products} <= set(installer.getnames())
             assert installer.extractfile("bin/mynet-updater").read().startswith(b"\x7fELF")
+        # Re-stage with a valid signature from different bytes left beside the installer.
+        artifact = next((stage / "installers").glob("*.tgz"))
+        sidecar = Path(str(artifact) + ".sig")
+        with release.signing(key_path=key) as (kid, sign):
+            _, staged, _, _ = release.stage_entries(stage, sign)
+            sidecar.write_text(sign(b"previous installer") + "\n")
+            release.stage_single_bundle(plan, plan["bundle"], stage, base, staged, kid, sign)
+            sign(release.file_payload(artifact), sidecar.read_text())
+            with tarfile.open(next(stage.glob("*.bundle"))) as offline:
+                assert offline.extractfile("installers/" + sidecar.name).read() == sidecar.read_bytes()
         with ThreadingHTTPServer(("127.0.0.1", 0), CTLDouble) as ctl:
             ctl.files, ctl.posts, ctl.fail_bundle_once = {}, [], True
             thread = Thread(target=ctl.serve_forever, daemon=True)

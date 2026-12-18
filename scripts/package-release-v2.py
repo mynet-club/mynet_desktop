@@ -293,8 +293,8 @@ def stage_single_bundle(plan, bundle, output, spec_dir, packages, key_id, sign, 
             item["platform_signature"] = platform_sig
         installer_items.append(item)
         sig_path = Path(str(artifact) + ".sig")
-        if not sig_path.exists():
-            sig_path.write_text(sign(file_payload(artifact)) + "\n")
+        # Staging can replace bytes under the same name. Publish only reads this signature.
+        sig_path.write_text(sign(file_payload(artifact)) + "\n")
     document["installers"] = installer_items
 
     slug = bundle_slug(bundle)
