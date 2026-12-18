@@ -190,9 +190,29 @@ sh "$AGENT_DIR/scripts/prepare-gui.sh" "$GUI_DIR/dist/spa" "$WORK/payload-gui/gu
   -os "$OS" -arch "$ARCH" -channel "$CHANNEL" \
   -payload "$WORK/payload-gui" -out "$WORK/out-gui" -key-file "$SIGN_KEY"
 
+# Use the exact signed UTC inputs pinned by the release build.
+lock=${UTC_LOCK_FILE:-$ROOT/release-lock.json}
+utc_commit=$(jq -er '.utcd.commit' "$lock")
+utc_version=$(jq -er '.utcd.version' "$lock")
+utc_dir="${UTC_BIN_ROOT:-/opt/mynet-club/artifacts/utcd/$utc_commit}/${OS}_${ARCH}"
+mkdir -p "$WORK/payload-utc/bin"
+for name in utcd utc-edge; do
+  field=sha256
+  [ "$name" != utc-edge ] || field=edge_sha256
+  expected=$(jq -er --arg field "$field" --arg target "${OS}_${ARCH}" '.utcd[$field][$target]' "$lock")
+  install -m 0755 "$utc_dir/$name$EXT" "$WORK/payload-utc/bin/$name$EXT"
+  printf '%s  %s\n' "$expected" "$WORK/payload-utc/bin/$name$EXT" | sha256sum -c - >&2
+done
+"$WORK/mynet-pack" \
+  -package utc-client -version "$utc_version" -build-id "$(gen_build_id)" -commit "$utc_commit" \
+  -os "$OS" -arch "$ARCH" -libc "$LIBC" -channel "$CHANNEL" \
+  -payload "$WORK/payload-utc" -out "$WORK/out-utc" -key-file "$SIGN_KEY"
+
 # 4) 组装平铺 V2_PACKAGES_DIR 并强制验签
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
+cp "$WORK/out-utc/pkg$ARC_EXT" "$OUT_DIR/utc-client$ARC_EXT"
+cp "$WORK/out-utc/pkg$ARC_EXT.sig" "$OUT_DIR/utc-client$ARC_EXT.sig"
 cp "$WORK/out-gui/pkg.tgz" "$OUT_DIR/mynet-gui.tgz"
 cp "$WORK/out-gui/pkg.tgz.sig" "$OUT_DIR/mynet-gui.tgz.sig"
 cp "$WORK/out-agent/pkg${ARC_EXT}"       "$OUT_DIR/mynet-agent${ARC_EXT}"
