@@ -175,7 +175,11 @@ set -eu
 bundle_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$bundle_dir"
 printf '%s  %s\\n' '{bootstrap_digest}' bin/mynet-updater | sha256sum -c -
-exec ./bin/mynet-updater install --from-dir "$bundle_dir/packages" --root "${{1:-/opt/mynet}}"
+target_root="${{1:-/opt/mynet}}"
+if [ ! -f "$target_root/active" ] && ( [ -f "$target_root/bin/mynet" ] || [ -f "$target_root/bin/mynetd" ] ); then
+  exec ./bin/mynet-updater migrate --from-dir "$bundle_dir/packages" --root "$target_root"
+fi
+exec ./bin/mynet-updater install --from-dir "$bundle_dir/packages" --root "$target_root"
 """.encode()
     with tarfile.open(destination, "w:gz") as tar:
         tar_bytes(tar, "install.sh", install, 0o755)
