@@ -19,11 +19,12 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 export PU09_CTL_REPO="$ctl" PU09_CTL_SCRATCH="$scratch" PU09_CTL_PUB="$pub"
-export APP_ENV=testing APP_KEY="base64:$(openssl rand -base64 32)"
+export APP_ENV=testing APP_KEY CTL_TOKEN
+APP_KEY="base64:$(openssl rand -base64 32)"
 export APP_CONFIG_CACHE="$scratch/config-cache.php" APP_ROUTES_CACHE="$scratch/routes-cache.php"
 export DB_CONNECTION=sqlite DB_DATABASE="$scratch/ctl.sqlite" DB_URL=
 export CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync LOG_CHANNEL=stderr
-export CTL_TOKEN="$(openssl rand -hex 32)"
+CTL_TOKEN="$(openssl rand -hex 32)"
 touch "$DB_DATABASE"
 mkdir -p "$scratch/storage/framework/cache" "$scratch/storage/framework/views" "$scratch/storage/framework/sessions"
 cat > "$scratch/router.php" <<'PHP'
