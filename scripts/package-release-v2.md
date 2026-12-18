@@ -1,0 +1,44 @@
+# 分包与组合发布
+
+`package-release-v2.py` 汇总构建机签好的小包。输入使用 `mynet_agent/scripts/package-v2.sh` 的产物目录。工具使用 Python 3.11、OpenSSL 3 和 curl。
+
+单包索引发布可只提供 `packages` 和索引头。下面的计划同时生成 Linux CLI 安装器与离线介质。路径相对于计划文件。用实际产物里的 build ID 替换示例值。续发时增加 `sequence`，并在 `previous_indexes` 中提供当前已签名索引的本地副本及同名 `.sig`。
+
+```json
+{
+  "channel": "beta",
+  "sequence": 2,
+  "issued_at": "2026-12-18T08:00:00Z",
+  "expires_at": "2026-12-25T08:00:00Z",
+  "packages": ["agent", "gnb", "updater"],
+  "previous_indexes": {"mynet-agent": "previous/mynet-agent.json"},
+  "bundle": {
+    "edition": "mynet-cli",
+    "release_version": "0.5.0-rc.15",
+    "sequence": 2,
+    "target": {"os": "linux", "arch": "amd64", "libc": "glibc"},
+    "recommended": {
+      "mynet-agent": "build-agent",
+      "gnb": "build-gnb",
+      "mynet-updater": "build-updater"
+    }
+  }
+}
+```
+
+```sh
+scripts/package-release-v2.py build --spec "$PLAN" --out "$STAGE" --key "$RELEASE_KEY_FILE"
+sh scripts/publish-ctl-release.sh --package-v2 --stage "$STAGE" --ctl "$CTL_URL" --pub "$RELEASE_PUBLIC_KEY_FILE"
+```
+
+构建阶段验证签名包、候选和签名清单的绑定，输出新目录。网络中断时，使用同一个目录重跑 publish，保留原签名和归档字节。publish 从环境读取 `CTL_TOKEN`，先验签和预检远端，再上传并回读产物，随后登记产品索引，最后切换组合基线。Windows 和 macOS 原生安装器使用对应构建任务的产物，并在计划的 `bundle.installer` 指向文件。
+
+Linux CLI 安装器包含 `install.sh` 和从签名 updater 小包引导的可执行文件。验签并解包后，在安装器目录运行 `sh install.sh /opt/mynet`。同目录中的 `packages/` 提供安装需要的签名小包。离线 `.bundle` 同时提供签名组合基线、签名产品索引、安装器和小包，供离线导入验证使用。
+
+使用同一阶段目录对独立 SQLite 及回环 HTTP 中的真实 CTL 做发布和重试验收。
+
+```sh
+sh scripts/test-package-release-ctl.sh "$STAGE" "$RELEASE_PUBLIC_KEY_FILE" /path/to/mynet_ctl
+```
+
+测试 CTL 需要已安装 Composer 依赖及 PHP SQLite 和 sodium 扩展。使用临时数据库、临时存储及临时上传令牌。请给测试工具提供用于签署该阶段的测试公钥。

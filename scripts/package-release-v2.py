@@ -1,0 +1,509 @@
+#!/usr/bin/env python3
+"""Stage and publish the signed CTL v2 release graph."""
+import argparse
+import base64
+from collections import defaultdict
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from urllib.parse import urlencode, urlsplit
+import zipfile
+
+INDEX = "mynet-index-v2"
+BUNDLE = "mynet-bundle-manifest-v2"
+MANIFEST = "mynet-pkg-manifest-v2"
+PACKAGE_IDS = {
+    "mynet-updater", "mynet-desktop", "mynet-tray", "luci-app-mynet",
+    "mynet-agent", "mynet-gui", "gnb", "utc-client",
+}
+BINDING = ("build_id", "version", "target", "provides", "requires", "install")
+REF = ("version", "build_id", "sha256", "manifest_sha256")
+CHANNELS = ("stable", "beta", "dev")
+
+
+def require(valid, message):
+    if not valid:
+        raise ValueError(message)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def digest_file(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
+
+
+def file_payload(path):
+    return f"mynet-release-file-v1\nsize={path.stat().st_size}\nsha256={digest_file(path)}\n".encode()
+
+
+def installer_payload(document, item):
+    fields = {
+        "product": document["edition"], "version": "v" + document["release_version"],
+        "platform": document["target"]["os"], "arch": document["target"]["arch"],
+        "file": item["file"], "size": item["size"], "sha256": item["sha256"],
+    }
+    return ("mynet-release-artifact-v1\n" + "".join(f"{k}={v}\n" for k, v in fields.items())).encode()
+
+
+def decode_key(value):
+    return base64.b64decode("".join(line.strip() for line in value.splitlines()
+                                    if not line.lstrip().startswith("#")), validate=True)
+
+
+@contextmanager
+def signing(public_key=None, key_path=None):
+    """Keep the disposable OpenSSL key in a private temporary directory."""
+    with tempfile.TemporaryDirectory(prefix="mynet-pu09-") as directory:
+        base = Path(directory)
+        pub, priv = base / "pub.der", base / "priv.der"
+        if key_path:
+            seed = decode_key(key_path.read_text())
+            require(len(seed) in (32, 64), "Ed25519 key must be a 32-byte seed or a 64-byte key")
+            priv.write_bytes(bytes.fromhex("302e020100300506032b657004220420") + seed[:32])
+            public_der = subprocess.check_output(
+                ["openssl", "pkey", "-inform", "DER", "-in", str(priv), "-pubout", "-outform", "DER"])
+            public_key = public_der[-32:]
+        require(len(public_key) == 32, "Ed25519 public key must be 32 bytes")
+        pub.write_bytes(bytes.fromhex("302a300506032b6570032100") + public_key)
+        key_id = digest(public_key)[:8]
+
+        def run(payload, signature=None):
+            input_file = base / "payload"
+            sig_file = base / "signature"
+            input_file.write_bytes(payload)
+            cmd = ["openssl", "pkeyutl", "-rawin", "-keyform", "DER", "-in", str(input_file)]
+            if signature is None:
+                encoded = base64.b64encode(subprocess.check_output(
+                    cmd + ["-sign", "-inkey", str(priv)])).decode()
+                return f"v1:{key_id}:{encoded}"
+            prefix, signer, encoded = signature.strip().split(":")
+            require(prefix == "v1" and signer == key_id, "Unexpected signature key")
+            sig_file.write_bytes(base64.b64decode(encoded, validate=True))
+            require(subprocess.run(cmd + ["-verify", "-pubin", "-inkey", str(pub),
+                                          "-sigfile", str(sig_file)],
+                                   stdout=subprocess.DEVNULL).returncode == 0, "Invalid Ed25519 signature")
+        yield key_id, run
+
+
+def domain_payload(domain, data):
+    return domain.encode() + b"\n" + data
+
+
+def write_signed(path, document, domain, sign):
+    raw = json_bytes(document)
+    path.write_bytes(raw)
+    Path(str(path) + ".sig").write_text(sign(domain_payload(domain, raw)) + "\n")
+
+
+def read_signed(path, domain, verify):
+    raw = path.read_bytes()
+    verify(domain_payload(domain, raw), Path(str(path) + ".sig").read_text())
+    return json.loads(raw)
+
+
+def read_package(directory, verify):
+    candidate = json.loads((directory / "candidate.json").read_bytes())
+    raw = (directory / "MANIFEST.json").read_bytes()
+    manifest = json.loads(raw)
+    product, build = manifest["package"], manifest["build_id"]
+    require(product in PACKAGE_IDS and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{3,127}", build),
+            "Invalid package or build ID")
+    name = Path(candidate["url"]).name
+    require(name in ("pkg.tgz", "pkg.zip")
+            and candidate["url"] == f"/d/{product}/builds/{build}/{name}"
+            and candidate["signature_ref"] == candidate["url"] + ".sig", "Invalid package paths")
+    archive = directory / name
+    require(manifest["schema"] == 2 and all(candidate[k] == manifest[k] for k in BINDING)
+            and candidate["manifest_sha256"] == digest(raw)
+            and candidate["size"] == archive.stat().st_size
+            and candidate["sha256"] == digest_file(archive), f"Candidate differs from signed package {build}")
+    signature = (directory / "MANIFEST.json.sig").read_text().strip()
+    verify(domain_payload(MANIFEST, raw), signature)
+    verify(file_payload(archive), Path(str(archive) + ".sig").read_text())
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as zipped:
+            require(zipped.read("MANIFEST.json") == raw
+                    and zipped.read("MANIFEST.json.sig").decode().strip() == signature,
+                    f"Archive manifest differs from staging files for {build}")
+    else:
+        with tarfile.open(archive) as tar:
+            require(tar.extractfile("MANIFEST.json").read() == raw
+                    and tar.extractfile("MANIFEST.json.sig").read().decode().strip() == signature,
+                    f"Archive manifest differs from staging files for {build}")
+    return product, candidate, archive
+
+
+def identity(document, product, key_id):
+    require(document["channel"] in CHANNELS, "Invalid channel")
+    require(type(document["sequence"]) is int and document["sequence"] > 0, "Sequence must be positive")
+    issued = datetime.fromisoformat(document["issued_at"].replace("Z", "+00:00"))
+    expires = datetime.fromisoformat(document["expires_at"].replace("Z", "+00:00"))
+    require(issued.tzinfo and expires.tzinfo and issued < expires, "Invalid signing window")
+    revocations = document.get("revocations", {"keys": [], "artifacts": []})
+    return {**{k: document[k] for k in ("channel", "sequence", "issued_at", "expires_at")},
+            "schema": 2, "key_id": key_id, "revocations": revocations, **product}
+
+
+def copy_package(src, dst, archive):
+    dst.mkdir(parents=True)
+    for name in ("candidate.json", "MANIFEST.json", "MANIFEST.json.sig", archive.name, archive.name + ".sig"):
+        shutil.copyfile(src / name, dst / name)
+
+
+def tar_bytes(tar, name, data, mode=0o644):
+    info = tarfile.TarInfo(name)
+    info.mode, info.size = mode, len(data)
+    tar.addfile(info, io.BytesIO(data))
+
+
+def make_cli_installer(destination, packages):
+    updater_archive = packages["mynet-updater"]
+    with tarfile.open(updater_archive) as updater:
+        bootstrap = updater.extractfile("bin/mynet-updater").read()
+    require(bootstrap.startswith(b"\x7fELF"), "Linux bootstrap must be a real ELF updater")
+    bootstrap_digest = digest(bootstrap)
+    install = f"""#!/bin/sh
+set -eu
+bundle_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$bundle_dir"
+printf '%s  %s\\n' '{bootstrap_digest}' bin/mynet-updater | sha256sum -c -
+exec ./bin/mynet-updater install --from-dir "$bundle_dir/packages" --root "${{1:-/opt/mynet}}"
+""".encode()
+    with tarfile.open(destination, "w:gz") as tar:
+        tar_bytes(tar, "install.sh", install, 0o755)
+        tar_bytes(tar, "bin/mynet-updater", bootstrap, 0o755)
+        for product, artifact in packages.items():
+            tar.add(artifact, arcname=f"packages/{product}/{artifact.name}")
+            tar.add(Path(str(artifact) + ".sig"), arcname=f"packages/{product}/{artifact.name}.sig")
+
+
+def stage_bundle(plan, output, spec_dir, packages, key_id, sign):
+    bundle = plan["bundle"]
+    edition, version, target = (bundle[k] for k in ("edition", "release_version", "target"))
+    require(edition in ("mynet", "mynet-lite", "mynet-cli")
+            and re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", version), "Invalid edition or release version")
+    os_name, arch = target["os"], target["arch"]
+    default = {"mynet-updater", "mynet-agent", "gnb"}
+    if edition != "mynet-cli":
+        default |= {"mynet-gui", "utc-client"}
+    if edition == "mynet":
+        default.add("mynet-desktop")
+    if edition == "mynet-lite" and os_name in ("darwin", "windows"):
+        default.add("mynet-tray")
+    recommended = bundle["recommended"]
+    optional = bundle.get("optional_packages", {})
+    require(set(recommended) == default and not (set(recommended) & set(optional)),
+            "Bundle must choose one build ID for each edition component")
+    bundled, entries = {}, {}
+    for product, build in (recommended | optional).items():
+        candidate, archive = packages[product, build]
+        require(candidate["target"] == target or candidate["target"].get("platform_independent") is True,
+                f"Wrong bundle target for {product}")
+        require(not (candidate.get("paused") or candidate.get("revoked")), f"Unavailable package {product}")
+        bundled[product] = archive
+        entries[product] = {field: candidate[field] for field in REF}
+    document = identity(plan | {"sequence": bundle["sequence"]}, {"edition": edition}, key_id)
+    document.update(release_version=version, target=target, recommended={k: entries[k] for k in recommended})
+    if optional:
+        document["optional_packages"] = {k: entries[k] for k in optional}
+    for key in ("interop_record", "migration"):
+        if key in bundle:
+            document[key] = bundle[key]
+    installers = output / "installers"
+    installers.mkdir()
+    if "installer" in bundle:
+        source = spec_dir / bundle["installer"]
+        artifact = installers / source.name
+        shutil.copyfile(source, artifact)
+    else:
+        require(edition == "mynet-cli" and os_name == "linux", "This target requires a built native installer")
+        artifact = installers / f"mynet-cli_linux_{arch}_v{version}.tgz"
+        make_cli_installer(artifact, bundled)
+    require(re.fullmatch(r"[A-Za-z0-9.+_-]+", artifact.name), "Invalid installer filename")
+    url = f"/d/{edition}/{artifact.name}"
+    item = dict(kind=artifact.suffix[1:], file=artifact.name, url=url, signature_ref=url + ".sig",
+                size=artifact.stat().st_size, sha256=digest_file(artifact))
+    document["installers"] = [item]
+    Path(str(artifact) + ".sig").write_text(sign(installer_payload(document, item)) + "\n")
+    manifest = output / "bundle-manifest.json"
+    write_signed(manifest, document, BUNDLE, sign)
+    offline = output / f"{edition}_{os_name}_{arch}_v{version}.bundle"
+    with tarfile.open(offline, "w:gz") as tar:
+        for path in (manifest, Path(str(manifest) + ".sig"), artifact, Path(str(artifact) + ".sig")):
+            tar.add(path, arcname=path.relative_to(output))
+        for product, package in bundled.items():
+            for path in (package, Path(str(package) + ".sig")):
+                tar.add(path, arcname=f"packages/{product}/{path.name}")
+            for path in sorted((output / "indexes").glob(f"{product}.json*")):
+                tar.add(path, arcname=path.relative_to(output))
+    Path(str(offline) + ".sig").write_text(sign(file_payload(offline)) + "\n")
+
+
+def build(args):
+    plan = json.loads(args.spec.read_bytes())
+    base = args.spec.parent
+    output = args.out.resolve()
+    require(not output.exists(), "Stage already exists; use it unchanged to resume")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".pu09-") as tmp, signing(key_path=args.key) as signer:
+        stage = Path(tmp) / "stage"
+        indexes = stage / "indexes"
+        indexes.mkdir(parents=True)
+        key_id, sign = signer
+        packages, grouped = {}, defaultdict(list)
+        for value in plan["packages"]:
+            directory = base / value
+            product, candidate, archive = read_package(directory, sign)
+            build_id = candidate["build_id"]
+            require(candidate["channel"] == plan["channel"], f"Wrong channel for {build_id}")
+            require((product, build_id) not in packages, f"Duplicate build {build_id}")
+            destination = stage / "packages" / product / build_id
+            copy_package(directory, destination, archive)
+            packages[product, build_id] = (candidate, destination / archive.name)
+            grouped[product].append(candidate)
+        require(packages, "At least one signed package is required")
+        for product, candidates in grouped.items():
+            document = identity(plan, {"package": product}, key_id)
+            previous = plan.get("previous_indexes", {}).get(product)
+            if previous:
+                old = read_signed(base / previous, INDEX, sign)
+                require(old["package"] == product and old["channel"] == plan["channel"]
+                        and old["sequence"] < plan["sequence"], "Previous index scope or sequence mismatch")
+                fresh = {c["build_id"]: c for c in candidates}
+                for item in old["candidates"]:
+                    if item["build_id"] in fresh:
+                        require(item == fresh[item["build_id"]], "Cannot replace an existing build ID")
+                    else:
+                        candidates.append(item)
+                document["revocations"] = {
+                    k: sorted(set(document["revocations"][k]) | set(old["revocations"][k]))
+                    for k in ("keys", "artifacts")}
+            document["candidates"] = candidates
+            write_signed(indexes / f"{product}.json", document, INDEX, sign)
+        if "bundle" in plan:
+            stage_bundle(plan, stage, base, packages, key_id, sign)
+        stage.rename(output)
+
+
+class CTL:
+    def __init__(self, base, token, work):
+        self.base, self.token, self.work = base.rstrip("/"), token, work
+        parsed = urlsplit(base)
+        require(parsed.netloc and (parsed.scheme == "https"
+                or (parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "::1", "localhost"))),
+                "Use HTTPS for CTL, or loopback HTTP for local tests")
+
+    def request(self, path, fields=None, files=None, allowed=(200,)):
+        require(path.startswith("/") and not path.startswith("//"), "Invalid CTL path")
+        response = self.work / "response"
+        cmd = ["curl", "--silent", "--show-error", "--connect-timeout", "15", "--max-time", "300",
+               "-H", "Accept: application/json", "-o", str(response), "-w", "%{http_code}"]
+        if fields is not None:
+            cmd += ["--header", "@-"]
+            for key, value in fields.items():
+                cmd += ["--form-string", f"{key}={value}"]
+            for key, file in files.items():
+                escaped = str(file).replace("\\", "\\\\").replace('"', '\\"')
+                cmd += ["--form", f'{key}=@"{escaped}"']
+        auth = f"Authorization: Bearer {self.token}\n".encode() if fields is not None else None
+        status = int(subprocess.check_output(cmd + [self.base + path], input=auth))
+        if status not in allowed:
+            detail = ""
+            if status in (409, 422) and response.stat().st_size < 65536:
+                try:
+                    detail = str(json.loads(response.read_bytes()).get("message", ""))[:300]
+                except (ValueError, AttributeError):
+                    pass
+            raise ValueError(f"{path}: CTL returned {status}" + (f" ({detail})" if detail else ""))
+        return status, response
+
+
+def check_remote_index(client, endpoint, query, document, local, domain, verify):
+    status, response = client.request(endpoint + query, allowed=(200, 404))
+    if status == 404:
+        return
+    raw = response.read_bytes()
+    _, response = client.request(endpoint + ".sig" + query)
+    verify(domain_payload(domain, raw), response.read_text())
+    existing = json.loads(raw)
+    require(existing["sequence"] < document["sequence"] or raw == local.read_bytes(),
+            f"{endpoint}: stale or conflicting sequence")
+    for key in ("keys", "artifacts"):
+        require(set(existing["revocations"][key]) <= set(document["revocations"][key]),
+                f"{endpoint}: preserve existing revocations")
+    if domain == INDEX:
+        candidates = {item["build_id"]: item for item in document["candidates"]}
+        for existing_item in existing["candidates"]:
+            require(existing_item["build_id"] in candidates, f"{endpoint}: previous candidate missing")
+            new_item = candidates[existing_item["build_id"]]
+            require(all(existing_item[k] == new_item[k] for k in (*REF, "target")),
+                    f"{endpoint}: immutable build identity differs")
+    elif document["release_version"] == existing["release_version"]:
+        for field in ("recommended", "optional_packages", "installers"):
+            require(existing.get(field) == document.get(field), "Bundle version already binds different contents")
+
+
+def check_download(client, endpoint, expected):
+    code, response = client.request(endpoint, allowed=(200, 404))
+    if code == 404:
+        return False
+    require(digest_file(response) == digest_file(expected), f"{endpoint}: existing bytes differ")
+    return True
+
+
+def verify_readback(client, endpoint, query, path):
+    _, response = client.request(endpoint + query)
+    require(response.read_bytes() == path.read_bytes(), f"{endpoint}: readback mismatch")
+    _, response = client.request(endpoint + ".sig" + query)
+    require(response.read_text().strip() == Path(str(path) + ".sig").read_text().strip(),
+            f"{endpoint}: signature readback mismatch")
+
+
+def stage_entries(stage, verify):
+    bundles = stage / "bundle-manifest.json"
+    all_items = {}
+    indexes = []
+    for path in sorted((stage / "indexes").glob("*.json")):
+        index = read_signed(path, INDEX, verify)
+        indexes.append((path, index))
+    for directory in sorted((stage / "packages").glob("*/*")):
+        product, candidate, archive = read_package(directory, verify)
+        require(directory == stage / "packages" / product / candidate["build_id"], "Wrong staging package path")
+        require(any(index["package"] == product and candidate in index["candidates"] for _, index in indexes),
+                "Staged package is absent from signed indexes")
+        all_items[product, candidate["build_id"]] = (candidate, archive)
+    require(indexes and all_items, "No staged package indexes")
+    installer_entries = []
+    bundle = None
+    if bundles.exists():
+        bundle = read_signed(bundles, BUNDLE, verify)
+        for group in ("recommended", "optional_packages"):
+            for product, ref in bundle.get(group, {}).items():
+                candidate, _ = all_items[product, ref["build_id"]]
+                require(ref == {key: candidate[key] for key in REF}, "Bundle uses a different build")
+        for item in bundle["installers"]:
+            require(Path(item["file"]).name == item["file"]
+                    and item["url"] == f'/d/{bundle["edition"]}/{item["file"]}'
+                    and item["signature_ref"] == item["url"] + ".sig", "Invalid installer path")
+            artifact = stage / "installers" / item["file"]
+            require(item["sha256"] == digest_file(artifact) and item["size"] == artifact.stat().st_size,
+                    "Installer checksum changed after staging")
+            verify(installer_payload(bundle, item), Path(str(artifact) + ".sig").read_text())
+            installer_entries.append((item, artifact))
+    return indexes, all_items, bundles, bundle, installer_entries
+
+
+def publish(args):
+    token = os.environ.get("CTL_TOKEN", "")
+    require(token and "\n" not in token and "\r" not in token, "Set CTL_TOKEN in the environment")
+    pub = decode_key(args.pub.read_text())
+    stage = args.stage.resolve()
+    with tempfile.TemporaryDirectory(prefix="mynet-pu09-publish-") as directory, signing(public_key=pub) as (_, verify):
+        indexes, packages, bundle_path, bundle, installers = stage_entries(stage, verify)
+        client = CTL(args.ctl, token, Path(directory))
+        index_jobs = []
+        for path, doc in indexes:
+            product = doc["package"]
+            endpoint = f"/d/v2/{product}/manifest.json"
+            query = "?" + urlencode({"channel": doc["channel"]})
+            check_remote_index(client, endpoint, query, doc, path, INDEX, verify)
+            readback = f'/d/v2/{product}/sequences/{doc["sequence"]}/manifest.json'
+            index_jobs.append((path, doc, query, readback))
+        if bundle:
+            edition = bundle["edition"]
+            target = {k: v for k, v in bundle["target"].items()
+                      if k in ("os", "arch", "libc", "sdk_series", "abi")}
+            query = "?" + urlencode({"channel": bundle["channel"], **target})
+            check_remote_index(client, f"/d/v2/{edition}/bundle-manifest.json",
+                               query, bundle, bundle_path, BUNDLE, verify)
+        missing_packages = []
+        for (product, build), (candidate, archive) in packages.items():
+            signature = Path(str(archive) + ".sig")
+            if not check_download(client, candidate["url"], archive):
+                missing_packages.append((product, build, candidate, archive, signature))
+            else:
+                require(check_download(client, candidate["signature_ref"], signature), "Missing package signature")
+        def check_installer_signature(item, artifact):
+            _, response = client.request(item["signature_ref"])
+            expected = Path(str(artifact) + ".sig").read_text().strip()
+            require(response.read_text().strip() == expected, "Installer signature readback mismatch")
+
+        missing_installers = []
+        for item, artifact in installers:
+            if not check_download(client, item["url"], artifact):
+                missing_installers.append((item, artifact))
+            else:
+                check_installer_signature(item, artifact)
+        for product, build, candidate, archive, signature in missing_packages:
+            client.request("/api/v2/package-artifacts",
+                           dict(package=product, build_id=build, sha256=candidate["sha256"],
+                                signature=signature.read_text().strip()), {"file": archive}, allowed=(200, 201))
+            require(check_download(client, candidate["url"], archive)
+                    and check_download(client, candidate["signature_ref"], signature), "Package readback failed")
+        for item, artifact in missing_installers:
+            client.request("/api/v2/releases",
+                           dict(product=bundle["edition"], version="v" + bundle["release_version"],
+                                platform=target["os"], arch=target["arch"], channel=bundle["channel"],
+                                is_stable=int(bundle["channel"] == "stable"),
+                                signature=Path(str(artifact) + ".sig").read_text().strip()),
+                           {"file": artifact}, allowed=(200, 201))
+            require(check_download(client, item["url"], artifact), "Installer readback failed")
+            check_installer_signature(item, artifact)
+        for path, doc, index_query, readback in index_jobs:
+            for candidate in doc["candidates"]:
+                if (doc["package"], candidate["build_id"]) not in packages:
+                    require(candidate["url"] == f'/d/{doc["package"]}/builds/{candidate["build_id"]}/{Path(candidate["url"]).name}',
+                            "Unexpected archived candidate path")
+                    _, response = client.request(candidate["url"])
+                    require(digest_file(response) == candidate["sha256"], "Previous package checksum mismatch")
+            client.request("/api/v2/package-indexes",
+                           dict(package=doc["package"], channel=doc["channel"],
+                                signature=Path(str(path) + ".sig").read_text().strip()),
+                           {"index": path}, allowed=(200, 201))
+            verify_readback(client, readback, index_query, path)
+        if bundle:
+            client.request("/api/v2/bundle-manifests",
+                           dict(edition=edition, channel=bundle["channel"], release_version=bundle["release_version"],
+                                signature=Path(str(bundle_path) + ".sig").read_text().strip()),
+                           {"manifest": bundle_path}, allowed=(200, 201))
+            verify_readback(client, f'/d/v2/{edition}/sequences/{bundle["sequence"]}/bundle-manifest.json',
+                            query, bundle_path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    builder = commands.add_parser("build")
+    builder.add_argument("--spec", type=Path, required=True)
+    builder.add_argument("--out", type=Path, required=True)
+    builder.add_argument("--key", type=Path, required=True)
+    publisher = commands.add_parser("publish")
+    publisher.add_argument("--stage", type=Path, required=True)
+    publisher.add_argument("--ctl", required=True)
+    publisher.add_argument("--pub", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        (build if args.command == "build" else publish)(args)
+    except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"Release failed: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

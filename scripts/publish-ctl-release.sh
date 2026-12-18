@@ -2,6 +2,11 @@
 # publish-ctl-release.sh — 两阶段 CTL 发布决策、验签、预检与幂等回读上传脚本 (D01–D04, D06, Manifest Schema 2)
 set -eu
 
+if [ "${1:-}" = "--package-v2" ]; then
+  shift
+  exec python3 "$(dirname "$0")/package-release-v2.py" publish "$@"
+fi
+
 STAGE=""
 VER=""
 CHANNEL=""

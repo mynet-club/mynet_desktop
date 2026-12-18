@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Run the v2 release publisher against a temporary CTL HTTP double."""
+import base64
+from email import message_from_bytes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+from threading import Thread
+
+SCRIPT = Path(__file__).with_name("package-release-v2.py")
+loader = importlib.util.spec_from_file_location("package_release_v2", SCRIPT)
+release = importlib.util.module_from_spec(loader)
+loader.loader.exec_module(release)
+TARGET = {"os": "linux", "arch": "amd64", "libc": "glibc"}
+
+
+def package(directory, product, key):
+    directory.mkdir()
+    name = "mynet-updater" if product == "mynet-updater" else product
+    payload = b"\x7fELF synthetic fixture"
+    relpath = f"bin/{name}"
+    manifest = {
+        "schema": 2, "package": product, "git_commit": "d" * 40,
+        "build_id": "test-" + product, "version": "1.0.0",
+        "target": TARGET, "provides": {}, "requires": {}, "install": {
+            "restart": [], "min_updater_version": "1.0.0", "reboot_required": False,
+        }, "files": {relpath: release.digest(payload)},
+    }
+    with release.signing(key_path=key) as (_, sign):
+        release.write_signed(directory / "MANIFEST.json", manifest, release.MANIFEST, sign)
+        archive = directory / "pkg.tgz"
+        with tarfile.open(archive, "w:gz") as tar:
+            for path in sorted(directory.iterdir()):
+                tar.add(path, arcname=path.name)
+            release.tar_bytes(tar, relpath, payload, 0o755)
+        (directory / "pkg.tgz.sig").write_text(sign(release.file_payload(archive)) + "\n")
+    url = f'/d/{product}/builds/{manifest["build_id"]}/pkg.tgz'
+    candidate = {field: manifest[field] for field in release.BINDING}
+    candidate.update(channel="beta", size=archive.stat().st_size, unpacked_size=len(payload),
+                     url=url, signature_ref=url + ".sig", sha256=release.digest_file(archive),
+                     manifest_sha256=release.digest_file(directory / "MANIFEST.json"))
+    (directory / "candidate.json").write_bytes(release.json_bytes(candidate))
+    return manifest["build_id"]
+
+
+class CTLDouble(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send_body(self, code, body=b""):
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        item = self.server.files.get(self.path)
+        self.send_body(404 if item is None else 200, item or b"")
+
+    def do_POST(self):
+        assert self.headers.get("Authorization") == "Bearer test-token"
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        mime = message_from_bytes(f'Content-Type: {self.headers["Content-Type"]}\r\n\r\n'.encode() + data)
+        fields = {p.get_param("name", header="Content-Disposition"): p for p in mime.get_payload()}
+        value = lambda field: fields[field].get_payload(decode=True)
+        files = self.server.files
+        self.server.posts.append(self.path)
+        sig = value("signature") + b"\n"
+        if self.path.endswith("/package-artifacts"):
+            product, build = (value(f).decode() for f in ("package", "build_id"))
+            loc = f"/d/{product}/builds/{build}/pkg.tgz"
+            files[loc], files[loc + ".sig"] = value("file"), sig
+        elif self.path.endswith("/releases"):
+            filename = fields["file"].get_filename()
+            loc = f'/d/{value("product").decode()}/{filename}'
+            files[loc], files[loc + ".sig"] = value("file"), sig
+        else:
+            package_index = self.path.endswith("/package-indexes")
+            doc = value("index" if package_index else "manifest")
+            parsed = json.loads(doc)
+            product = parsed["package" if package_index else "edition"]
+            filename = "manifest.json" if package_index else "bundle-manifest.json"
+            query = "?" + release.urlencode({"channel": parsed["channel"], **parsed.get("target", {})})
+            latest = f"/d/v2/{product}/{filename}"
+            if not package_index and self.server.fail_bundle_once:
+                self.server.fail_bundle_once = False
+                self.send_body(503)
+                return
+            if not package_index:
+                assert all(candidate in files
+                           for candidate in (f"/d/v2/{p}/manifest.json?channel=beta" for p in parsed["recommended"]))
+            for path in (latest, f'/d/v2/{product}/sequences/{parsed["sequence"]}/{filename}'):
+                files[path + query], files[path + ".sig" + query] = doc, sig
+        self.send_body(201)
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="test-pu09-") as tmp:
+        base = Path(tmp)
+        key, public = base / "key", base / "public"
+        key.write_bytes(base64.b64encode(os.urandom(32)))
+        # Extract the public key independently using the same DER format as the publisher.
+        der = bytes.fromhex("302e020100300506032b657004220420") + base64.b64decode(key.read_bytes())
+        public.write_bytes(base64.b64encode(subprocess.check_output(
+            ["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"], input=der)[-32:]))
+        products = ("mynet-agent", "gnb", "mynet-updater")
+        builds = {name: package(base / name, name, key) for name in products}
+        plan = {"packages": products, "sequence": 1, "channel": "beta",
+                "issued_at": "2026-12-18T00:00:00Z", "expires_at": "2026-12-25T00:00:00Z",
+                "bundle": {"edition": "mynet-cli", "target": TARGET, "release_version": "1.0.0",
+                           "sequence": 1, "recommended": builds}}
+        spec, stage = base / "plan.json", base / "stage"
+        spec.write_bytes(release.json_bytes(plan))
+        subprocess.run([sys.executable, SCRIPT, "build", "--spec", spec, "--out", stage, "--key", key], check=True)
+        with tarfile.open(next(stage.glob("*.bundle"))) as offline:
+            for product in products:
+                assert f"packages/{product}/pkg.tgz.sig" in offline.getnames()
+                assert f"indexes/{product}.json.sig" in offline.getnames()
+        with tarfile.open(next((stage / "installers").glob("*.tgz"))) as installer:
+            assert b"install --from-dir" in installer.extractfile("install.sh").read()
+            assert installer.extractfile("bin/mynet-updater").read().startswith(b"\x7fELF")
+        with ThreadingHTTPServer(("127.0.0.1", 0), CTLDouble) as ctl:
+            ctl.files, ctl.posts, ctl.fail_bundle_once = {}, [], True
+            thread = Thread(target=ctl.serve_forever, daemon=True)
+            thread.start()
+            cmd = [sys.executable, SCRIPT, "publish", "--stage", stage,
+                   "--ctl", f"http://127.0.0.1:{ctl.server_port}", "--pub", public]
+            env = os.environ | {"CTL_TOKEN": "test-token"}
+            first = subprocess.run(cmd, env=env, capture_output=True)
+            assert first.returncode and b"503" in first.stderr, first.stderr
+            assert ctl.posts.count("/api/v2/package-artifacts") == 3
+            assert ctl.posts.count("/api/v2/releases") == 1
+            assert not any("bundle-manifest.json" in path for path in ctl.files)
+            subprocess.run(cmd, env=env, check=True)
+            assert ctl.posts.count("/api/v2/package-artifacts") == 3
+            assert ctl.posts.count("/api/v2/releases") == 1
+            assert any("bundle-manifest.json" in path for path in ctl.files)
+            # A new stage for the same edition/version must preserve the installer bytes.
+            bad = next((stage / "installers").glob("*.tgz"))
+            bad.write_bytes(b"tampered")
+            before = len(ctl.posts)
+            failed = subprocess.run(cmd, env=env, capture_output=True)
+            assert failed.returncode and b"checksum changed" in failed.stderr
+            assert len(ctl.posts) == before
+            ctl.shutdown()
+            thread.join()
+    print("PU09 staged bundle, interrupted publish, and tamper tests passed")
+
+
+if __name__ == "__main__":
+    main()
