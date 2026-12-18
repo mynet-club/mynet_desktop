@@ -290,7 +290,30 @@ def main():
         assert (multi_stage / "release-stage.json").exists()
         assert not list(multi_stage.glob("mynet_darwin_*.bundle")), "desktop pkg must not be duplicated into .bundle"
         with tarfile.open(next((multi_stage / "installers").glob("*openwrt*.tgz"))) as archive:
-            assert b'${1:-/usr/lib/mynet}' in archive.extractfile("install.sh").read()
+            install_sh = archive.extractfile("install.sh").read()
+            assert b'${1:-/usr/lib/mynet}' in install_sh
+            assert b"MYNET_OPENWRT_OWNER=standalone-tgz" in install_sh
+            assert b"native-apply" in install_sh
+            assert b"--install-mode standalone-tgz" in install_sh
+            assert b"--owner standalone-tgz" in install_sh
+            assert b"legacy-sbin-backup" in install_sh
+        # Stale-signature regression: verify-stage passes cleanly, rejects stale .sig on modified archive, and passes after re-sign.
+        verify_cmd = [sys.executable, SCRIPT, "verify-stage", "--stage", multi_stage, "--pub", public]
+        subprocess.run(verify_cmd, check=True)
+        stale_target = next((multi_stage / "installers").glob("*openwrt*.ipk"))
+        orig_ipk = stale_target.read_bytes()
+        stale_target.write_bytes(orig_ipk + b"-rebuilt-without-resign")
+        stale_fail = subprocess.run(verify_cmd, capture_output=True)
+        assert stale_fail.returncode != 0, "verify-stage must reject stale .sig after archive mutation"
+        stale_target.write_bytes(orig_ipk)
+        subprocess.run(verify_cmd, check=True)
+        bundle_file = next(multi_stage.glob("*.bundle"))
+        orig_bundle = bundle_file.read_bytes()
+        bundle_file.write_bytes(orig_bundle + b"0")
+        bundle_fail = subprocess.run(verify_cmd, capture_output=True)
+        assert bundle_fail.returncode != 0, "verify-stage must reject stale .bundle.sig after bundle mutation"
+        bundle_file.write_bytes(orig_bundle)
+        subprocess.run(verify_cmd, check=True)
         agent_idx = json.loads((multi_stage / "indexes/mynet-agent.json").read_bytes())
         assert agent_idx["sequence"] == 2
         assert len(agent_idx["candidates"]) == 3  # 1 previous linux + 1 darwin + 1 openwrt

@@ -166,14 +166,53 @@ def tar_bytes(tar, name, data, mode=0o644):
     tar.addfile(info, io.BytesIO(data))
 
 
-def make_unix_installer(destination, packages, os_name):
+def make_unix_installer(destination, packages, os_name, version=""):
     default_root = "/usr/lib/mynet" if os_name == "openwrt" else "/opt/mynet"
     updater_archive = packages["mynet-updater"]
     with tarfile.open(updater_archive) as updater:
         bootstrap = updater.extractfile("bin/mynet-updater").read()
     require(bootstrap.startswith(b"\x7fELF"), "Unix bootstrap must be a real ELF updater")
     bootstrap_digest = digest(bootstrap)
-    install = f"""#!/bin/sh
+    if os_name == "openwrt":
+        ver_label = version or "0.0.0"
+        install = f"""#!/bin/sh
+set -eu
+bundle_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$bundle_dir"
+printf '%s  %s\\n' '{bootstrap_digest}' bin/mynet-updater | sha256sum -c -
+target_root="${{1:-{default_root}}}"
+export MYNET_OPENWRT=1
+export MYNET_OPENWRT_OWNER=standalone-tgz
+./bin/mynet-updater --root "$target_root" native-apply \\
+  --from-dir "$bundle_dir/packages" \\
+  --edition mynet-cli \\
+  --install-mode standalone-tgz \\
+  --owner standalone-tgz \\
+  --native-version '{ver_label}' \\
+  --key "openwrt-standalone-tgz-{ver_label}"
+prefix="${{MYNET_OPENWRT_PREFIX:-}}"
+if [ -z "$prefix" ] && [ "$target_root" = "/usr/lib/mynet" ]; then
+  prefix="/usr"
+fi
+if [ -n "$prefix" ]; then
+  mkdir -p "$prefix/sbin" "$target_root/legacy-sbin-backup"
+  for bin in mynet mynetd; do
+    if [ -f "$prefix/sbin/$bin" ] && [ ! -L "$prefix/sbin/$bin" ]; then
+      cp -a "$prefix/sbin/$bin" "$target_root/legacy-sbin-backup/$bin"
+    fi
+    ln -sf "$target_root/bin/$bin" "$prefix/sbin/$bin"
+  done
+  if [ "${{MYNET_SKIP_SERVICE_INSTALL:-0}}" != "1" ] && [ -x "$target_root/bin/mynet" ]; then
+    GW="${{MYNET_GATEWAYS:-wss://gw.mynet.club/v1/node/connect}}"
+    if [ -s /etc/mynet/conf/gateways.json ] && [ -z "${{MYNET_GATEWAYS:-}}" ] && command -v jsonfilter >/dev/null 2>&1; then
+      SAVED_GW=$(jsonfilter -i /etc/mynet/conf/gateways.json -e '@[*]') && GW=$(printf '%s' "$SAVED_GW" | tr '\\n' ',')
+    fi
+    MYNET_INSTALL_ROOT="$target_root" "$target_root/bin/mynet" install --gateways "$GW" --prefix "$prefix" --home "${{MYNET_HOME:-/etc/mynet}}"
+  fi
+fi
+""".encode()
+    else:
+        install = f"""#!/bin/sh
 set -eu
 bundle_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$bundle_dir"
@@ -292,7 +331,7 @@ def stage_single_bundle(plan, bundle, output, spec_dir, packages, key_id, sign, 
             tgz_parts.append(target["abi"])
         tgz_name = f"{'_'.join(tgz_parts)}_v{version}.tgz"
         artifact = installers_dir / tgz_name
-        make_unix_installer(artifact, {k: bundled[k] for k in recommended}, os_name)
+        make_unix_installer(artifact, {k: bundled[k] for k in recommended}, os_name, version=version)
         staged_artifacts.append((artifact, None))
 
     require(staged_artifacts, f"Bundle {edition}/{os_name}/{arch} requires at least one installer")
@@ -428,6 +467,7 @@ def build(args):
                 "bundles": bundle_summaries,
             }
             (stage / "release-stage.json").write_bytes(json_bytes(stage_meta))
+        stage_entries(stage, sign)
         stage.rename(output)
 
 
@@ -549,6 +589,10 @@ def stage_entries(stage, verify):
                 seen_installers.add(key)
                 installer_entries.append((bundle["edition"], item, artifact))
         bundles.append((bpath, bundle))
+    for offline in sorted(stage.glob("*.bundle")):
+        sig_file = Path(str(offline) + ".sig")
+        require(sig_file.is_file(), f"Missing offline bundle signature: {sig_file.name}")
+        verify(file_payload(offline), sig_file.read_text())
     return indexes, all_items, bundles, installer_entries
 
 
@@ -679,9 +723,17 @@ def main():
     check.add_argument("--pub", type=Path, required=True)
     check.add_argument("--os", required=True)
     check.add_argument("--arch", required=True)
+    vstage = commands.add_parser("verify-stage")
+    vstage.add_argument("--stage", type=Path, required=True)
+    vstage.add_argument("--pub", type=Path, required=True)
     args = parser.parse_args()
+    def verify_stage_cmd(a):
+        pub = decode_key(a.pub.read_text())
+        with signing(public_key=pub) as (_, verify):
+            indexes, pkgs, bundles, installers = stage_entries(a.stage.resolve(), verify)
+            print(f"OK: verified {len(indexes)} indexes, {len(pkgs)} packages, {len(bundles)} bundles, {len(installers)} installers")
     try:
-        {"build": build, "publish": publish, "check-payload": check_payload}[args.command](args)
+        {"build": build, "publish": publish, "check-payload": check_payload, "verify-stage": verify_stage_cmd}[args.command](args)
     except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         parser.exit(1, f"Release failed: {exc}\n")
 

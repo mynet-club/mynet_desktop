@@ -25,7 +25,7 @@ PRIORITY_FILTER="P0"
 OUT_DIR=""
 KEY_FILE=""
 SDK_ROOT="${SDK_ROOT:-/opt/openwrt-sdk}"
-PKG_RELEASE="${MYNET_PKG_RELEASE:-$(date -u +%y%m%d%H)}"
+PKG_RELEASE="${MYNET_PKG_RELEASE:-$(date -u +%y%m%d%H)$(($(date -u +%-M) / 10))}"
 PLAN_ONLY=0
 SKIP_MISSING_SDK=0
 
