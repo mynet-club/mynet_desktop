@@ -481,6 +481,34 @@ def publish(args):
                             query, bundle_path)
 
 
+def check_payload(args):
+    """Check exactly the flat archive set consumed by native-apply."""
+    seen = set()
+    with signing(public_key=decode_key(args.pub.read_text())) as (_, verify):
+        for archive in args.directory.iterdir():
+            if archive.suffix not in (".zip", ".tgz"):
+                continue
+            require(archive.is_file() and not archive.is_symlink(), "Expected a regular package")
+            verify(file_payload(archive), Path(str(archive) + ".sig").read_text())
+            if archive.suffix == ".zip":
+                with zipfile.ZipFile(archive) as z:
+                    raw, sig = z.read("MANIFEST.json"), z.read("MANIFEST.json.sig")
+            else:
+                with tarfile.open(archive) as t:
+                    raw = t.extractfile("MANIFEST.json").read()
+                    sig = t.extractfile("MANIFEST.json.sig").read()
+            verify(domain_payload(MANIFEST, raw), sig.decode())
+            doc = json.loads(raw)
+            name, target = doc["package"], doc["target"]
+            require(name in PACKAGE_IDS and name not in seen, f"Unexpected or duplicate package {name}")
+            require(target.get("platform_independent") is True or
+                    (target.get("os"), target.get("arch")) == (args.os, args.arch),
+                    f"Wrong target for {name}")
+            seen.add(name)
+    missing = {"mynet-agent", "gnb", "mynet-updater"} - seen
+    require(not missing, f"Missing signed packages: {sorted(missing)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -492,9 +520,14 @@ def main():
     publisher.add_argument("--stage", type=Path, required=True)
     publisher.add_argument("--ctl", required=True)
     publisher.add_argument("--pub", type=Path, required=True)
+    check = commands.add_parser("check-payload")
+    check.add_argument("--directory", type=Path, required=True)
+    check.add_argument("--pub", type=Path, required=True)
+    check.add_argument("--os", required=True)
+    check.add_argument("--arch", required=True)
     args = parser.parse_args()
     try:
-        (build if args.command == "build" else publish)(args)
+        {"build": build, "publish": publish, "check-payload": check_payload}[args.command](args)
     except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         parser.exit(1, f"Release failed: {exc}\n")
 

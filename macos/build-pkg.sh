@@ -90,10 +90,8 @@ if [ "$REQUIRE_V2" = "1" ] || [ -n "$V2_PACKAGES_DIR" ]; then
     echo "✗ v2 安装器缺少 V2_PACKAGES_DIR 目录（拒绝静默回退平铺安装）" >&2
     exit 1
   fi
-  if ! find "$V2_PACKAGES_DIR" -maxdepth 2 -type f -name '*.manifest.json.sig' | grep -q .; then
-    echo "✗ V2_PACKAGES_DIR 内无签名小包清单 (*.manifest.json.sig): $V2_PACKAGES_DIR" >&2
-    exit 1
-  fi
+  python3 "$ROOT/scripts/package-release-v2.py" check-payload --directory "$V2_PACKAGES_DIR" \
+    --pub "${MYNET_SIGN_PUB:-/opt/secrets/mynet-release-signing/ed25519.pub}" --os darwin --arch "$arch" || exit 1
 fi
 UTC_DIR=$(sh "$ROOT/scripts/resolve-utcd.sh" darwin "$arch" "${UTC_BIN_ROOT:-$ROOT/../mynet_utc/bin}")
 

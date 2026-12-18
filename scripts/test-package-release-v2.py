@@ -117,6 +117,19 @@ def main():
         spec, stage = base / "plan.json", base / "stage"
         spec.write_bytes(release.json_bytes(plan))
         subprocess.run([sys.executable, SCRIPT, "build", "--spec", spec, "--out", stage, "--key", key], check=True)
+        flat = base / "flat"
+        flat.mkdir()
+        check = [sys.executable, SCRIPT, "check-payload", "--directory", flat,
+                 "--pub", public, "--os", "linux", "--arch", "amd64"]
+        (flat / "fake.manifest.json.sig").write_text("placeholder")
+        assert subprocess.run(check, capture_output=True).returncode != 0
+        for product in products:
+            for suffix in (".tgz", ".tgz.sig"):
+                (flat / (product + suffix)).write_bytes((base / product / ("pkg" + suffix)).read_bytes())
+        subprocess.run(check, check=True)
+        assert subprocess.run(check[:-1] + ["arm64"], capture_output=True).returncode != 0
+        (flat / "gnb.tgz.sig").unlink()
+        assert subprocess.run(check, capture_output=True).returncode != 0
         with tarfile.open(next(stage.glob("*.bundle"))) as offline:
             for product in products:
                 assert f"packages/{product}/pkg.tgz.sig" in offline.getnames()

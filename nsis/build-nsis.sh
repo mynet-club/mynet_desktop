@@ -130,10 +130,8 @@ if [ "$REQUIRE_V2" = "1" ] || [ -n "$V2_PACKAGES_DIR" ]; then
     exit 1
   fi
   V2_PACKAGES_DIR=$(cd "$V2_PACKAGES_DIR" && pwd)
-  if ! find "$V2_PACKAGES_DIR" -maxdepth 2 -type f -name '*.manifest.json.sig' | grep -q .; then
-    echo "✗ V2_PACKAGES_DIR 内无签名小包清单 (*.manifest.json.sig): $V2_PACKAGES_DIR" >&2
-    exit 1
-  fi
+  python3 "$ROOT/scripts/package-release-v2.py" check-payload --directory "$V2_PACKAGES_DIR" \
+    --pub "${MYNET_SIGN_PUB:-/opt/secrets/mynet-release-signing/ed25519.pub}" --os windows --arch "$arch" || exit 1
 elif [ -n "$UPDATER_EXE" ] && [ -f "$UPDATER_EXE" ]; then
   UPDATER_EXE="$(cd "$(dirname "$UPDATER_EXE")" && pwd)/$(basename "$UPDATER_EXE")"
 fi
