@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "MyNet 全平台多架构（amd64 / arm64）分包构建矩阵单一事实源（OpenWrt ABI 细分引用 openwrt-matrix.json）",
+  "description": "MyNet 全平台多架构（amd64 / arm64，Windows 仅 amd64）分包构建矩阵单一事实源（OpenWrt 通用指令集引用 openwrt-matrix.json）",
   "arches": ["amd64", "arm64"],
   "packages": {
     "mynet-agent": {
@@ -78,7 +78,7 @@
         "go": "go",
         "c_gnb": "x86_64-openwrt-linux-musl-gcc",
         "c_utc": "x86_64-openwrt-linux-musl-gcc",
-        "notes": "由 build-v2-openwrt-matrix.sh 按 SDK 系列（23.05/24.10/25.12）调度；utc-client 需 OpenSSL 3.0 sysroot"
+        "notes": "由 build-v2-openwrt-matrix.sh 按 SDK 系列（23.05/24.10/25.12）调度；utc-client 使用 /opt/openwrt-sdk/openssl/3.0.16/x86_64"
       }
     },
     {
@@ -92,7 +92,7 @@
         "go": "go",
         "c_gnb": "aarch64-openwrt-linux-musl-gcc",
         "c_utc": "aarch64-openwrt-linux-musl-gcc",
-        "notes": "由 build-v2-openwrt-matrix.sh 按通用 ARM64（armsr/armv8 / aarch64_generic）构建，覆盖所有 ARM64 芯片，不按厂商拆分 SDK"
+        "notes": "由 build-v2-openwrt-matrix.sh 按通用 ARM64（armsr/armv8 / aarch64_generic）构建，覆盖所有 ARM64 芯片；utc-client 使用 /opt/openwrt-sdk/openssl/3.0.16/aarch64"
       }
     },
     {
@@ -131,21 +131,15 @@
         "go": "go",
         "c_gnb": "x86_64-w64-mingw32-gcc",
         "c_utc": "x86_64-w64-mingw32-gcc",
-        "notes": "Linux 编译机通过 MinGW-w64 交叉编译；gnb 需 WINTUN_DLL"
+        "notes": "Linux 编译机通过 MinGW-w64 交叉编译；gnb 需 WINTUN_DLL，utc-client 使用 /opt/openssl-mingw64"
       }
-    },
+    }
+  ],
+  "deferred_targets": [
     {
       "os": "windows",
       "arch": "arm64",
-      "libc": "msvc",
-      "editions": ["mynet", "mynet-lite", "mynet-cli"],
-      "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
-      "toolchain": {
-        "go": "go",
-        "c_gnb": "aarch64-w64-mingw32-gcc",
-        "c_utc": "aarch64-w64-mingw32-gcc",
-        "notes": "需 llvm-mingw / aarch64-w64-mingw32-gcc 与对应 ARM64 OpenSSL、wintun.dll"
-      }
+      "reason": "当前阶段暂缓（需 llvm-mingw / aarch64-w64-mingw32-gcc 与 ARM64 OpenSSL、wintun.dll）"
     }
   ]
 }
