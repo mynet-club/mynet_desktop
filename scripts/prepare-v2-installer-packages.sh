@@ -183,9 +183,18 @@ fi
   -os "$OS" -arch "$ARCH" -libc "$LIBC" -channel "$CHANNEL" \
   -gnb-checksums "$WORK/gnb.SHA256SUMS" -payload "$GNB_PAYLOAD" -out "$WORK/out-gnb" -key-file "$SIGN_KEY"
 
+# Managed installations serve GUI assets from the active generation.
+sh "$AGENT_DIR/scripts/prepare-gui.sh" "$GUI_DIR/dist/spa" "$WORK/payload-gui/gui"
+"$WORK/mynet-pack" \
+  -package mynet-gui -version "$VER_BARE" -build-id "$(gen_build_id)" -commit "$GUI_COMMIT" \
+  -os "$OS" -arch "$ARCH" -channel "$CHANNEL" \
+  -payload "$WORK/payload-gui" -out "$WORK/out-gui" -key-file "$SIGN_KEY"
+
 # 4) 组装平铺 V2_PACKAGES_DIR 并强制验签
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
+cp "$WORK/out-gui/pkg.tgz" "$OUT_DIR/mynet-gui.tgz"
+cp "$WORK/out-gui/pkg.tgz.sig" "$OUT_DIR/mynet-gui.tgz.sig"
 cp "$WORK/out-agent/pkg${ARC_EXT}"       "$OUT_DIR/mynet-agent${ARC_EXT}"
 cp "$WORK/out-agent/pkg${ARC_EXT}.sig"   "$OUT_DIR/mynet-agent${ARC_EXT}.sig"
 cp "$WORK/out-updater/pkg${ARC_EXT}"     "$OUT_DIR/mynet-updater${ARC_EXT}"
