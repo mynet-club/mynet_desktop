@@ -1,0 +1,45 @@
+name: Publish validated Linux CLI beta
+on:
+  push:
+    branches: [codex/release-v21]
+    paths: [.github/linux-cli-beta.json]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: mynet-ctl-linux-beta
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/codex/release-v21' || github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, mynet-build]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check tested release and destination
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re
+          release=json.loads(pathlib.Path('.github/linux-cli-beta.json').read_bytes())
+          version=release['version']
+          if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+',version):
+              raise SystemExit('Invalid RC')
+          stage=pathlib.Path('/opt/mynet-club/artifacts/v2-beta')/version
+          raw=(stage/'bundle-manifest.json').read_bytes()
+          bundle=json.loads(raw)
+          if hashlib.sha256(raw).hexdigest()!=release['sha256'] or (
+              bundle['release_version'],bundle['channel'],bundle['edition'],bundle['target']
+          )!=(version,'beta','mynet-cli',{'os':'linux','arch':'amd64','libc':'glibc'}):
+              raise SystemExit('Stage differs from accepted CLI beta')
+          indexes=[json.loads(p.read_bytes()) for p in (stage/'indexes').glob('*.json')]
+          if any(i['channel']!='beta' for i in indexes) or {i['package'] for i in indexes}!=set(bundle['recommended']):
+              raise SystemExit('Unexpected indexes')
+          with open(os.environ['GITHUB_ENV'],'a') as env:
+              print(f'STAGE={stage}',file=env)
+          PY
+      - name: Publish signed packages and bundle, verify CTL readback
+        env:
+          CTL_TOKEN: ${{ secrets.CTL_RELEASE_TOKEN }}
+        run: |
+          sh scripts/publish-ctl-release.sh --package-v2 --stage "$STAGE" \
+            --ctl https://ctl.mynet.club --pub /opt/secrets/mynet-release-signing/ed25519.pub
