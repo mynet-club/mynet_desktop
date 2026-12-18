@@ -69,16 +69,17 @@ stage_utcd() {
 
 case "$TARGET" in
   windows)
-    if [ "${ARCH:-amd64}" != amd64 ]; then
-      echo "✗ Windows 安装器仅支持 amd64" >&2
-      exit 2
-    fi
-    WINDOWS_UTC=$(stage_utcd windows amd64 utcd.exe)
+    _win_arch="${ARCH:-amd64}"
+    case "$_win_arch" in
+      amd64|arm64) ;;
+      *) echo "✗ 不支持的 Windows 架构: $_win_arch（支持 amd64|arm64）" >&2; exit 2 ;;
+    esac
+    WINDOWS_UTC=$(stage_utcd windows "$_win_arch" utcd.exe)
     ;;
   darwin) DARWIN_UTC=$(stage_utcd darwin "${ARCH:-arm64}" utcd) ;;
   all)
-    WINDOWS_UTC=$(stage_utcd windows amd64 utcd.exe)
-    DARWIN_UTC=$(stage_utcd darwin arm64 utcd)
+    WINDOWS_UTC=$(stage_utcd windows "${ARCH:-amd64}" utcd.exe)
+    DARWIN_UTC=$(stage_utcd darwin "${ARCH:-arm64}" utcd)
     ;;
 esac
 
@@ -147,7 +148,16 @@ build_gnb_for() {
       cp "$_src_copy/gnb" "$_src_copy/gnb_ctl" "$_src_copy/gnb_crypto" "$_src_copy/gnb_es" "$_out/"
       ;;
     windows)
-      (cd "$_src_copy" && make -f Makefile.mingw_x86_64 CC="${WIN_CC:-x86_64-w64-mingw32-gcc}" WINDRES="${WIN_WINDRES:-x86_64-w64-mingw32-windres}" CFLAGS="-DSIGALRM=14" -j4) >&2
+      case "$_arch" in
+        amd64)
+          _win_cc="${WIN_CC:-x86_64-w64-mingw32-gcc}"
+          _win_windres="${WIN_WINDRES:-x86_64-w64-mingw32-windres}" ;;
+        arm64)
+          _win_cc="${WIN_CC:-aarch64-w64-mingw32-gcc}"
+          _win_windres="${WIN_WINDRES:-aarch64-w64-mingw32-windres}" ;;
+        *) echo "✗ 不支持的 Windows GNB 架构: $_arch" >&2; exit 2 ;;
+      esac
+      (cd "$_src_copy" && make -f Makefile.mingw_x86_64 CC="$_win_cc" WINDRES="$_win_windres" CFLAGS="-DSIGALRM=14" -j4) >&2
       cp "$_src_copy/gnb.exe" "$_src_copy/gnb_ctl.exe" "$_src_copy/gnb_crypto.exe" "$_src_copy/gnb_es.exe" "$_out/"
       ;;
     darwin)
@@ -263,6 +273,11 @@ prepare_v2_packages_for() {
 
 release_windows() {
   _a="${1:-amd64}"
+  case "$_a" in
+    amd64) _rust_target="x86_64-pc-windows-msvc" ;;
+    arm64) _rust_target="aarch64-pc-windows-msvc" ;;
+    *) echo "✗ 不支持的 Windows 架构: $_a（支持 amd64|arm64）" >&2; exit 2 ;;
+  esac
   build_agent_for windows "$_a"
   _gnb=$(build_gnb_for windows "$_a")
   _utc_dir="$WINDOWS_UTC"
@@ -271,15 +286,15 @@ release_windows() {
   _v2_dir=$(prepare_v2_packages_for windows "$_a" "$_gnb" "$_stage")
 
   if [ "$SKIP_DESKTOP" -eq 0 ]; then
-    echo "▸ [3/4] 编译 Windows Tauri Desktop 并打包三件套"
+    echo "▸ [3/4] 编译 Windows Tauri Desktop (${_a}) 并打包三件套"
     if [ -n "${TAURI_CONFIG:-}" ]; then
-      (cd "$ROOT/app/src-tauri" && TAURI_CONFIG="$TAURI_CONFIG" cargo xwin build --release --target x86_64-pc-windows-msvc)
+      (cd "$ROOT/app/src-tauri" && TAURI_CONFIG="$TAURI_CONFIG" cargo xwin build --release --target "$_rust_target")
     elif [ -f "$ROOT/app/src-tauri/tauri.updater.json" ]; then
-      (cd "$ROOT/app/src-tauri" && TAURI_CONFIG="$ROOT/app/src-tauri/tauri.updater.json" cargo xwin build --release --target x86_64-pc-windows-msvc)
+      (cd "$ROOT/app/src-tauri" && TAURI_CONFIG="$ROOT/app/src-tauri/tauri.updater.json" cargo xwin build --release --target "$_rust_target")
     else
-      (cd "$ROOT/app/src-tauri" && cargo xwin build --release --target x86_64-pc-windows-msvc)
+      (cd "$ROOT/app/src-tauri" && cargo xwin build --release --target "$_rust_target")
     fi
-    (cd "$ROOT" && make pack-windows-all VERSION="$VERSION" GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" MYNETD_SLIM="$_slim" UPDATER_EXE="$_stage/mynet-updater.exe" V2_PACKAGES_DIR="$_v2_dir" REQUIRE_V2="${REQUIRE_V2:-0}")
+    (cd "$ROOT" && make pack-windows-all ARCH="$_a" VERSION="$VERSION" GNB_DIR="$_gnb" UTC_DIR="$_utc_dir" MYNETD_SLIM="$_slim" UPDATER_EXE="$_stage/mynet-updater.exe" V2_PACKAGES_DIR="$_v2_dir" REQUIRE_V2="${REQUIRE_V2:-0}")
   else
     echo "▸ [3/4] 打包 Windows（Agent + Lite，已跳过 Desktop）"
     (cd "$ROOT" && GNB_DIR="$_gnb" MYNETD_SLIM="$_slim" sh cli/build-cli.sh "$_stage" windows "$_a" "$VERSION")
@@ -374,8 +389,8 @@ case "$TARGET" in
       release_linux "amd64"
       release_linux "arm64"
     fi
-    release_windows "amd64"
-    release_darwin "arm64"
+    release_windows "${ARCH:-amd64}"
+    release_darwin "${ARCH:-arm64}"
     ;;
   *) echo "✗ 不支持的 --target: $TARGET（可选 linux|windows|darwin|all）" >&2; exit 2 ;;
 esac

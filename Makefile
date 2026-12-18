@@ -137,11 +137,17 @@ clean-launcher-dupes-apply:
 # Linux 依次产出 Agent（命令行瘦版）+ Lite（内置 WebUI，无托盘）两包
 pack-windows-all:
 	@set -eu; \
+	ARCH="$${ARCH:-amd64}"; \
+	case "$$ARCH" in \
+		amd64) RUST_TARGET="x86_64-pc-windows-msvc" ;; \
+		arm64) RUST_TARGET="aarch64-pc-windows-msvc" ;; \
+		*) echo "✗ 不支持的 Windows 架构: $$ARCH（支持 amd64|arm64）" >&2; exit 2 ;; \
+	esac; \
 	VER="$(VERSION)"; [ -n "$$VER" ] || VER=$$(git -C "$(AGENT_DIR)" describe --tags --always); \
-	STAGE="$(AGENT_DIR)/dist/mynet-cli_windows_amd64_$$VER"; \
-	DESKTOP_EXE="app/src-tauri/target/x86_64-pc-windows-msvc/release/mynet-desktop.exe"; \
-	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-cli MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
-	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" windows amd64 "$$VER"; \
+	STAGE="$(AGENT_DIR)/dist/mynet-cli_windows_$${ARCH}_$$VER"; \
+	DESKTOP_EXE="app/src-tauri/target/$$RUST_TARGET/release/mynet-desktop.exe"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-cli MYNETD_SLIM="$(MYNETD_SLIM)" sh cli/build-cli.sh "$$STAGE" windows "$$ARCH" "$$VER"; \
+	GNB_DIR="$(GNB_DIR)" PRODUCT=mynet-lite MYNETD_SLIM="" sh cli/build-cli.sh "$$STAGE" windows "$$ARCH" "$$VER"; \
 	GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" UPDATER_EXE="$(UPDATER_EXE)" V2_PACKAGES_DIR="$(V2_PACKAGES_DIR)" REQUIRE_V2="$(REQUIRE_V2)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"; \
 	DESKTOP_EXE="$$DESKTOP_EXE" GNB_DIR="$(GNB_DIR)" UTC_DIR="$(UTC_DIR)" UPDATER_EXE="$(UPDATER_EXE)" V2_PACKAGES_DIR="$(V2_PACKAGES_DIR)" REQUIRE_V2="$(REQUIRE_V2)" sh nsis/build-nsis.sh "$$STAGE" "$$VER"
 
