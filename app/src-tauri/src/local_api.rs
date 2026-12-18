@@ -17,6 +17,7 @@ pub const ACCEL_INSTALL_PATH: &str = "/api/v1/acceleration/install";
 pub const ACCEL_CONFIG_PATH: &str = "/api/v1/acceleration";
 pub const ACCEL_APPLY_PATH: &str = "/api/v1/acceleration/apply";
 pub const UPGRADE_STATUS_PATH: &str = "/api/v1/upgrade/status";
+pub const UPGRADE_PLAN_PATH: &str = "/api/v1/upgrade/plan";
 pub const UPGRADE_CHECK_PATH: &str = "/api/v1/upgrade/check";
 pub const UPGRADE_CONFIG_PATH: &str = "/api/v1/upgrade/config";
 pub const UPGRADE_CLIENT_HELLO_PATH: &str = "/api/v1/upgrade/client-hello";
@@ -702,6 +703,54 @@ pub struct UpgradeConfigPatch {
     pub pinned_version: Option<String>,
 }
 
+/// mynetd /api/v1/upgrade/plan 返回的统一升级计划摘要（桌面端消费，不重复求解）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LocalUpgradeChangeData {
+    #[serde(default)]
+    pub package: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub to: String,
+    #[serde(default)]
+    pub restart: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LocalUpgradePlanData {
+    #[serde(default)]
+    pub plan_id: String,
+    #[serde(default)]
+    pub generation: String,
+    #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
+    pub health: String,
+    #[serde(default)]
+    pub availability: String,
+    #[serde(default)]
+    pub strategy: String,
+    #[serde(default)]
+    pub problems: Vec<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub changes: Vec<LocalUpgradeChangeData>,
+    #[serde(default)]
+    pub download_size: u64,
+    #[serde(default)]
+    pub peak_space: u64,
+}
+
+#[derive(Deserialize)]
+struct UpgradePlanEnvelope {
+    #[serde(default)]
+    success: bool,
+    data: Option<LocalUpgradePlanData>,
+    #[serde(default)]
+    error: String,
+}
+
 #[derive(Deserialize)]
 struct UpgradeStatusEnvelope {
     #[serde(default)]
@@ -977,6 +1026,36 @@ impl LocalApiClient {
             .send()
             .map_err(|_| "无法连接到本机服务".to_string())?;
         parse_upgrade_envelope(resp)
+    }
+
+    /// GET /api/v1/upgrade/plan：获取本机 mynetd 统一升级计划（v2）。
+    pub fn get_upgrade_plan(&self) -> Result<LocalUpgradePlanData, String> {
+        let url = self.route_url(UPGRADE_PLAN_PATH);
+        let resp = self
+            .cmd_client
+            .get(&url)
+            .header(ORIGIN, self.origin())
+            .send()
+            .map_err(|_| "无法连接到本机服务".to_string())?;
+        let status = resp.status();
+        let mut buf = Vec::new();
+        let read_limit = (MAX_CMD_BODY_BYTES + 1) as u64;
+        resp.take(read_limit)
+            .read_to_end(&mut buf)
+            .map_err(|_| "读取升级计划响应失败".to_string())?;
+        if buf.len() > MAX_CMD_BODY_BYTES {
+            return Err("升级计划响应超过上限".to_string());
+        }
+        let env: UpgradePlanEnvelope =
+            serde_json::from_slice(&buf).map_err(|_| "升级计划 JSON 解析失败".to_string())?;
+        if !status.is_success() || !env.success {
+            let msg = safe_text(&env.error, 96);
+            if msg.is_empty() {
+                return Err(format!("升级计划接口返回 HTTP {}", status.as_u16()));
+            }
+            return Err(msg);
+        }
+        env.data.ok_or_else(|| "升级计划响应缺少 data".to_string())
     }
 
     /// POST /api/v1/upgrade/check：触发本机 mynetd/mynet/gnb/utcd 版本检查。

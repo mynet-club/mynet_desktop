@@ -1,4 +1,4 @@
-use crate::local_api::{ClientHelloRequest, LocalApiClient, UpgradeStatusData};
+use crate::local_api::{ClientHelloRequest, LocalApiClient, LocalUpgradePlanData, UpgradeStatusData};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -144,10 +144,24 @@ fn update_endpoint(base: &str, channel: &str) -> Result<tauri::Url, String> {
     Ok(url)
 }
 
+/// 判断本次检查是否允许执行：当处于后台自动触发且用户已关闭自动升级时，严禁自动下载或执行。
+pub fn should_run_update_check(auto_triggered: bool, auto_upgrade_enabled: bool) -> bool {
+    !auto_triggered || auto_upgrade_enabled
+}
+
 /// 检查并静默下载已签名的 Desktop 更新包（不打断当前会话，下载完成后提示重启生效）。
 pub async fn check_and_prepare<R: Runtime>(
     app: &AppHandle<R>,
     tray_item: Option<&MenuItem<R>>,
+) -> Result<DesktopUpdateSnapshot, String> {
+    check_and_prepare_mode(app, tray_item, false).await
+}
+
+/// 带自动/手动触发标记的更新检查：关闭自动升级（status.enabled=false）时后台巡检不会自动执行。
+pub async fn check_and_prepare_mode<R: Runtime>(
+    app: &AppHandle<R>,
+    tray_item: Option<&MenuItem<R>>,
+    auto_triggered: bool,
 ) -> Result<DesktopUpdateSnapshot, String> {
     let state = app.state::<Arc<UpdaterState>>();
     if state.has_prepared() || !state.try_begin() {
@@ -168,6 +182,12 @@ pub async fn check_and_prepare<R: Runtime>(
         let status = tauri::async_runtime::spawn_blocking(move || api.get_upgrade_status())
             .await
             .map_err(|e| e.to_string())??;
+        if !should_run_update_check(auto_triggered, status.enabled) {
+            return Ok(state.update_snapshot(|s| {
+                s.phase = UpdatePhase::Idle;
+                s.last_error = None;
+            }));
+        }
         let base = app
             .config()
             .plugins
@@ -332,7 +352,45 @@ pub fn build_desktop_client_hello(current_version: &str) -> ClientHelloRequest {
     }
 }
 
-/// 根据 mynetd 返回的全组件对齐结果更新 UpdaterState（manifest_aligned=false 时进入强制拉齐阻断态）。
+/// 结合 v2 统一升级计划与旧版对齐状态更新 UpdaterState：
+/// 当 mynetd 已返回 v2 计划时，以 v2 计划为唯一权威，消除已由 v2 替代的旧精确 SHA 锁定误报；
+/// 仅当旧版 mynetd 无 v2 计划时回退到旧 manifest_aligned 兼容路径。
+pub fn apply_alignment_status_with_plan(
+    state: &UpdaterState,
+    status: &UpgradeStatusData,
+    plan: Option<&LocalUpgradePlanData>,
+) -> DesktopUpdateSnapshot {
+    if let Some(p) = plan {
+        if !p.plan_id.is_empty() {
+            return state.update_snapshot(|s| {
+                let changed: Vec<String> = p.changes.iter().map(|c| c.package.clone()).collect();
+                let aligned = changed.is_empty() && p.strategy != "blocked";
+                s.manifest_aligned = Some(aligned);
+                s.misaligned_components = changed.clone();
+                if p.strategy == "blocked" {
+                    s.phase = UpdatePhase::Error;
+                    s.last_error = Some(if p.problems.is_empty() {
+                        "存在兼容性冲突，当前无法执行更新".to_string()
+                    } else {
+                        p.problems.join("; ")
+                    });
+                } else if !changed.is_empty() && matches!(p.strategy.as_str(), "components" | "repair") {
+                    s.phase = UpdatePhase::Misaligned;
+                    s.last_error = Some(format!(
+                        "检测到组件有可用更新（{}），请点击更新",
+                        changed.join(", ")
+                    ));
+                } else if matches!(s.phase, UpdatePhase::Misaligned | UpdatePhase::Error) {
+                    s.phase = UpdatePhase::Idle;
+                    s.last_error = None;
+                }
+            });
+        }
+    }
+    apply_alignment_status(state, status)
+}
+
+/// 根据 mynetd 返回的全组件对齐结果更新 UpdaterState（旧版无 v2 计划时的兼容路径）。
 pub fn apply_alignment_status(
     state: &UpdaterState,
     status: &UpgradeStatusData,
@@ -358,7 +416,7 @@ pub fn apply_alignment_status(
     })
 }
 
-/// 向本机 mynetd 发送 client-hello 握手并同步 manifest_aligned 状态。
+/// 向本机 mynetd 发送 client-hello 握手，优先消费 v2 /upgrade/plan，缺失时兼容旧 manifest_aligned。
 pub fn perform_client_hello(
     api: &LocalApiClient,
     state: &UpdaterState,
@@ -366,7 +424,8 @@ pub fn perform_client_hello(
     let current_ver = state.snapshot().current_version;
     let req = build_desktop_client_hello(&current_ver);
     let status = api.send_client_hello(&req)?;
-    let _ = apply_alignment_status(state, &status);
+    let plan = api.get_upgrade_plan().ok();
+    let _ = apply_alignment_status_with_plan(state, &status, plan.as_ref());
     Ok(status)
 }
 
@@ -394,7 +453,7 @@ pub fn spawn_background_updater<R: Runtime>(app: AppHandle<R>, tray_item: MenuIt
             }
             let should_check = !state.has_prepared();
             if should_check {
-                let _ = tauri::async_runtime::block_on(check_and_prepare(&app, Some(&tray_item)));
+                let _ = tauri::async_runtime::block_on(check_and_prepare_mode(&app, Some(&tray_item), true));
             }
             std::thread::sleep(CHECK_INTERVAL);
         }
@@ -552,5 +611,37 @@ mod tests {
         let snap2 = apply_alignment_status(&st, &aligned);
         assert_eq!(snap2.phase, UpdatePhase::Idle);
         assert_eq!(snap2.manifest_aligned, Some(true));
+    }
+
+    #[test]
+    fn auto_upgrade_disabled_skips_background_execution() {
+        assert!(!should_run_update_check(true, false));
+        assert!(should_run_update_check(true, true));
+        assert!(should_run_update_check(false, false));
+        assert!(should_run_update_check(false, true));
+    }
+
+    #[test]
+    fn v2_healthy_plan_suppresses_legacy_sha_misalignment_false_positive() {
+        let st = UpdaterState::new("0.5.0-rc.14");
+        let legacy_misaligned = UpgradeStatusData {
+            manifest_loaded: true,
+            manifest_aligned: false,
+            misaligned_components: vec!["embedded_gui".to_string()],
+            ..Default::default()
+        };
+        let v2_healthy = LocalUpgradePlanData {
+            plan_id: "a".repeat(64),
+            generation: "gen-1".to_string(),
+            channel: "beta".to_string(),
+            health: "healthy".to_string(),
+            availability: "current".to_string(),
+            strategy: "none".to_string(),
+            ..Default::default()
+        };
+        let snap = apply_alignment_status_with_plan(&st, &legacy_misaligned, Some(&v2_healthy));
+        assert_eq!(snap.phase, UpdatePhase::Idle);
+        assert_eq!(snap.manifest_aligned, Some(true));
+        assert!(snap.misaligned_components.is_empty());
     }
 }
