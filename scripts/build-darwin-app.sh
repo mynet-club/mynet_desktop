@@ -1,14 +1,27 @@
 #!/bin/sh
-# Build the native arm64 Tauri shell on the Linux signing runner.
+# Build the darwin Tauri shell on the Linux signing runner (default: arm64, supports ARCH=amd64|arm64).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/app/src-tauri"
-target=aarch64-apple-darwin
+arch=${ARCH:-arm64}
 export PATH="/opt/osxcross/bin:$PATH"
-export CC_aarch64_apple_darwin=oa64-clang CXX_aarch64_apple_darwin=oa64-clang++
-AR_aarch64_apple_darwin=$(command -v aarch64-apple-darwin25.5-ar)
-export AR_aarch64_apple_darwin
-export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=oa64-clang
+case "$arch" in
+  arm64)
+    target=aarch64-apple-darwin
+    export CC_aarch64_apple_darwin=oa64-clang CXX_aarch64_apple_darwin=oa64-clang++
+    AR_aarch64_apple_darwin=$(command -v aarch64-apple-darwin25.5-ar)
+    export AR_aarch64_apple_darwin
+    export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=oa64-clang ;;
+  amd64)
+    target=x86_64-apple-darwin
+    export CC_x86_64_apple_darwin=o64-clang CXX_x86_64_apple_darwin=o64-clang++
+    AR_x86_64_apple_darwin=$(command -v x86_64-apple-darwin25.5-ar)
+    export AR_x86_64_apple_darwin
+    export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=o64-clang ;;
+  *)
+    echo "✗ 不支持的 macOS 架构: $arch（支持 arm64|amd64）" >&2
+    exit 2 ;;
+esac
 export SDKROOT=/opt/osxcross/SDK/MacOSX26.5.sdk MACOSX_DEPLOYMENT_TARGET=13.0
 rustup target add "$target"
 cargo build --locked --release --target "$target" -j4

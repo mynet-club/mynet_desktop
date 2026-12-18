@@ -43,6 +43,23 @@ sh scripts/test-package-release-ctl.sh "$STAGE" "$RELEASE_PUBLIC_KEY_FILE" /path
 
 测试 CTL 需要已安装 Composer 依赖及 PHP SQLite 和 sodium 扩展。使用临时数据库、临时存储及临时上传令牌。请给测试工具提供用于签署该阶段的测试公钥。
 
+## 全平台 AMD64 / ARM64 分包矩阵
+
+本阶段统一覆盖 `linux`、`openwrt`、`darwin`、`windows` 四个平台的 `amd64` 与 `arm64` 架构，单一事实源为 `scripts/platform-matrix.json`，编排入口为 `scripts/build-v2-platform-matrix.sh`：
+
+```sh
+# 预览全平台矩阵与本机交叉编译工具链就绪状态（无须编译）
+sh scripts/build-v2-platform-matrix.sh --plan
+
+# 按平台/架构/分包过滤构建
+sh scripts/build-v2-platform-matrix.sh \
+  --version 0.5.0-rc.16 --channel beta --os linux --arch "amd64 arm64" \
+  --packages "mynet-agent mynet-updater gnb utc-client" \
+  --out /tmp/plat-rc16 --key "$RELEASE_KEY_FILE"
+```
+
+OpenWrt 目标自动委派给下方的 `scripts/build-v2-openwrt-matrix.sh`（按 `sdk_series` 与 `abi` 细分）。
+
 ## OpenWrt 多架构矩阵构建
 
 OpenWrt 统一发行矩阵由 `scripts/openwrt-matrix.json` 定义，统一构建入口为 `scripts/build-v2-openwrt-matrix.sh`：

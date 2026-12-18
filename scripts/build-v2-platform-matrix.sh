@@ -1,0 +1,181 @@
+#!/usr/bin/env sh
+# build-v2-platform-matrix.sh — 统一全平台（linux/openwrt/darwin/windows × amd64/arm64）v2.1 分包矩阵编排入口
+#
+# 基于 scripts/platform-matrix.json 单一事实源：
+#   - OpenWrt 委派给 build-v2-openwrt-matrix.sh（按 sdk_series 与 ABI 细分）；
+#   - 其他平台按 (os, arch, package) 调用 mynet_agent/scripts/package-v2.sh。
+#
+# 用法：
+#   sh scripts/build-v2-platform-matrix.sh --plan
+#   sh scripts/build-v2-platform-matrix.sh --plan --os linux --arch arm64
+#   sh scripts/build-v2-platform-matrix.sh --version 0.5.0-rc.16 --os linux --arch "amd64 arm64" --packages "mynet-agent mynet-updater gnb" --out /tmp/plat-out --key /path/to/key
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+MATRIX_JSON="$SCRIPT_DIR/platform-matrix.json"
+WORKSPACE_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+
+VERSION=""
+CHANNEL="beta"
+OS_FILTER=""
+ARCH_FILTER=""
+PKG_FILTER=""
+OUT_DIR=""
+KEY_FILE=""
+PLAN_ONLY=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --version) VERSION="$2"; shift 2 ;;
+    --channel) CHANNEL="$2"; shift 2 ;;
+    --os) OS_FILTER="$2"; shift 2 ;;
+    --arch|--arches) ARCH_FILTER="$2"; shift 2 ;;
+    --packages|--pkg) PKG_FILTER="$2"; shift 2 ;;
+    --out) OUT_DIR="$2"; shift 2 ;;
+    --key) KEY_FILE="$2"; shift 2 ;;
+    --workspace) WORKSPACE_ROOT="$2"; shift 2 ;;
+    --plan) PLAN_ONLY=1; shift ;;
+    -h|--help)
+      sed -n '2,12p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "✗ 未知参数: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+[ -f "$MATRIX_JSON" ] || { echo "✗ 缺少矩阵定义文件: $MATRIX_JSON" >&2; exit 1; }
+
+if [ "$PLAN_ONLY" = "0" ]; then
+  [ -n "$VERSION" ] || { echo "✗ 必须指定 --version（例如 0.5.0-rc.16）" >&2; exit 1; }
+  [ -n "$OUT_DIR" ] || { echo "✗ 必须指定 --out 输出目录" >&2; exit 1; }
+  [ -n "$KEY_FILE" ] && [ -f "$KEY_FILE" ] || { echo "✗ 必须指定有效签名私钥 --key" >&2; exit 1; }
+else
+  VERSION="${VERSION:-0.5.0-rc.16}"
+fi
+VERSION="${VERSION#v}"
+
+export MATRIX_JSON SCRIPT_DIR WORKSPACE_ROOT VERSION CHANNEL OS_FILTER ARCH_FILTER PKG_FILTER OUT_DIR KEY_FILE PLAN_ONLY
+
+exec python3 - << 'PYEOF'
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+matrix = json.loads(Path(os.environ["MATRIX_JSON"]).read_text(encoding="utf-8"))
+script_dir = Path(os.environ["SCRIPT_DIR"])
+workspace = Path(os.environ["WORKSPACE_ROOT"])
+version = os.environ["VERSION"]
+channel = os.environ["CHANNEL"]
+os_filter = [x for x in os.environ["OS_FILTER"].replace(",", " ").split() if x]
+arch_filter = [x for x in os.environ["ARCH_FILTER"].replace(",", " ").split() if x]
+pkg_filter = [x for x in os.environ["PKG_FILTER"].replace(",", " ").split() if x]
+plan_only = os.environ["PLAN_ONLY"] == "1"
+
+allowed_arches = set(matrix["arches"])
+for a in arch_filter:
+    if a not in allowed_arches:
+        sys.exit(f"✗ 当前阶段仅支持架构 {', '.join(matrix['arches'])}，收到: {a}")
+
+targets = []
+for t in matrix["targets"]:
+    if os_filter and t["os"] not in os_filter:
+        continue
+    if arch_filter and t["arch"] not in arch_filter:
+        continue
+    pkgs = [p for p in t["packages"] if (not pkg_filter or p in pkg_filter)]
+    if not pkgs:
+        continue
+    targets.append((t, pkgs))
+
+if not targets:
+    sys.exit("✗ 过滤条件未匹配任何平台/架构/分包组合")
+
+def tool_status(name: str) -> str:
+    return "OK" if shutil.which(name) else "MISSING"
+
+if plan_only:
+    print(f"MyNet 全平台 AMD64/ARM64 构建矩阵计划 (version={version}, channel={channel})")
+    print("-" * 110)
+    print(f"{'OS':<9} {'ARCH':<7} {'LIBC':<8} {'C_GNB':<30} {'C_UTC':<30} {'PACKAGES'}")
+    print("-" * 110)
+    for t, pkgs in targets:
+        tc = t["toolchain"]
+        cg = f"{tc['c_gnb']}({tool_status(tc['c_gnb'])})"
+        cu = f"{tc['c_utc']}({tool_status(tc['c_utc'])})"
+        print(f"{t['os']:<9} {t['arch']:<7} {t['libc']:<8} {cg:<30} {cu:<30} {','.join(pkgs)}")
+    print("-" * 110)
+    print("提示: OpenWrt 按 sdk_series 与 ABI 细分，请使用 build-v2-openwrt-matrix.sh --plan 查看。")
+    sys.exit(0)
+
+out_dir = Path(os.environ["OUT_DIR"]).resolve()
+key_file = Path(os.environ["KEY_FILE"]).resolve()
+agent_repo = workspace / "mynet_agent"
+package_v2 = agent_repo / "scripts/package-v2.sh"
+if not package_v2.is_file():
+    sys.exit(f"✗ 缺少打包脚本: {package_v2}")
+
+out_dir.mkdir(parents=True, exist_ok=True)
+built_packages = []
+openwrt_delegated = []
+
+for t, pkgs in targets:
+    if t["os"] == "openwrt":
+        openwrt_delegated.append(t["arch"])
+        continue
+    for pkg in pkgs:
+        pmeta = matrix["packages"][pkg]
+        repo = workspace / pmeta["repo"]
+        if not repo.is_dir():
+            sys.exit(f"✗ 缺少源码仓库: {repo}")
+        pout = out_dir / f"{t['os']}_{t['arch']}" / pkg
+        if pout.exists():
+            shutil.rmtree(pout)
+        pout.parent.mkdir(parents=True, exist_ok=True)
+        env = os.environ | {
+            "VERSION": version,
+            "PACKAGE_PLATFORM": t["os"],
+            "PACKAGE_ARCH": t["arch"],
+            "PACKAGE_LIBC": t["libc"],
+            "PACKAGE_CHANNEL": channel,
+            "PACKAGE_OUTPUT": str(pout),
+            "PACKAGE_KEY_FILE": str(key_file),
+        }
+        cmd = ["sh", str(package_v2), pkg]
+        print(f"+ ({repo}) {' '.join(cmd)} [{t['os']}/{t['arch']}]", flush=True)
+        subprocess.run(cmd, cwd=str(repo), env=env, check=True)
+        built_packages.append(str(pout.relative_to(out_dir)))
+
+if openwrt_delegated:
+    owrt_arches = " ".join(sorted(set(openwrt_delegated)))
+    owrt_out = out_dir / "openwrt"
+    cmd = [
+        "sh", str(script_dir / "build-v2-openwrt-matrix.sh"),
+        "--version", version,
+        "--channel", channel,
+        "--arch", owrt_arches,
+        "--priority", "P0",
+        "--skip-missing-sdk",
+        "--workspace", str(workspace),
+        "--out", str(owrt_out),
+        "--key", str(key_file),
+    ]
+    print(f"+ (delegate) {' '.join(cmd)}", flush=True)
+    subprocess.run(cmd, env=os.environ.copy(), check=True)
+
+summary = {
+    "schema": 1,
+    "version": version,
+    "channel": channel,
+    "packages": built_packages,
+    "openwrt_delegated_arches": sorted(set(openwrt_delegated)),
+}
+summary_path = out_dir / "platform-matrix-summary.json"
+summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+print(f"✓ 全平台构建完成: {summary_path} (packages={len(built_packages)})")
+PYEOF

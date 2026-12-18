@@ -1,0 +1,151 @@
+{
+  "schema": 1,
+  "description": "MyNet 全平台多架构（amd64 / arm64）分包构建矩阵单一事实源（OpenWrt ABI 细分引用 openwrt-matrix.json）",
+  "arches": ["amd64", "arm64"],
+  "packages": {
+    "mynet-agent": {
+      "repo": "mynet_agent",
+      "kind": "go",
+      "arch_dependent": true,
+      "platforms": ["linux", "openwrt", "darwin", "windows"]
+    },
+    "mynet-updater": {
+      "repo": "mynet_agent",
+      "kind": "go",
+      "arch_dependent": true,
+      "platforms": ["linux", "openwrt", "darwin", "windows"]
+    },
+    "gnb": {
+      "repo": "mynet_gnb",
+      "kind": "c",
+      "arch_dependent": true,
+      "platforms": ["linux", "openwrt", "darwin", "windows"]
+    },
+    "utc-client": {
+      "repo": "mynet_utc",
+      "kind": "c",
+      "arch_dependent": true,
+      "platforms": ["linux", "openwrt", "darwin", "windows"]
+    },
+    "mynet-gui": {
+      "repo": "mynet_gui",
+      "kind": "web",
+      "arch_dependent": false,
+      "platforms": ["any"]
+    },
+    "luci-app-mynet": {
+      "repo": "mynet_openwrt",
+      "kind": "ucode",
+      "arch_dependent": false,
+      "platforms": ["openwrt"]
+    }
+  },
+  "targets": [
+    {
+      "os": "linux",
+      "arch": "amd64",
+      "libc": "glibc",
+      "editions": ["mynet-cli", "mynet-lite"],
+      "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
+      "toolchain": {
+        "go": "go",
+        "c_gnb": "gcc",
+        "c_utc": "gcc",
+        "notes": "Linux x86_64 本机直编（静态链接）"
+      }
+    },
+    {
+      "os": "linux",
+      "arch": "arm64",
+      "libc": "glibc",
+      "editions": ["mynet-cli", "mynet-lite"],
+      "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
+      "toolchain": {
+        "go": "go",
+        "c_gnb": "aarch64-linux-gnu-gcc",
+        "c_utc": "aarch64-linux-gnu-gcc",
+        "notes": "x86_64 编译机交叉编译时 utc-client 自动加 DISABLE_LIBURING=1，需提供 ARM64 OpenSSL_PREFIX"
+      }
+    },
+    {
+      "os": "openwrt",
+      "arch": "amd64",
+      "libc": "musl",
+      "matrix_ref": "openwrt-matrix.json",
+      "editions": ["mynet-cli"],
+      "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "luci-app-mynet"],
+      "toolchain": {
+        "go": "go",
+        "c_gnb": "x86_64-openwrt-linux-musl-gcc",
+        "c_utc": "x86_64-openwrt-linux-musl-gcc",
+        "notes": "由 build-v2-openwrt-matrix.sh 按 SDK 系列（23.05/24.10/25.12）调度；utc-client 需 OpenSSL 3.0 sysroot"
+      }
+    },
+    {
+      "os": "openwrt",
+      "arch": "arm64",
+      "libc": "musl",
+      "matrix_ref": "openwrt-matrix.json",
+      "editions": ["mynet-cli"],
+      "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "luci-app-mynet"],
+      "toolchain": {
+        "go": "go",
+        "c_gnb": "aarch64-openwrt-linux-musl-gcc",
+        "c_utc": "aarch64-openwrt-linux-musl-gcc",
+        "notes": "由 build-v2-openwrt-matrix.sh 按 ABI（aarch64_generic / aarch64_cortex-a53）调度"
+      }
+    },
+    {
+      "os": "darwin",
+      "arch": "amd64",
+      "libc": "darwin",
+      "editions": ["mynet", "mynet-lite", "mynet-cli"],
+      "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
+      "toolchain": {
+        "go": "go",
+        "c_gnb": "o64-clang",
+        "c_utc": "o64-clang",
+        "notes": "macOS 宿主支持 clang -arch x86_64（MACOS_ARCH=x86_64）；Linux 宿主通过 osxcross o64-clang"
+      }
+    },
+    {
+      "os": "darwin",
+      "arch": "arm64",
+      "libc": "darwin",
+      "editions": ["mynet", "mynet-lite", "mynet-cli"],
+      "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
+      "toolchain": {
+        "go": "go",
+        "c_gnb": "oa64-clang",
+        "c_utc": "oa64-clang",
+        "notes": "macOS Apple Silicon 本机直编；Linux 宿主通过 osxcross oa64-clang"
+      }
+    },
+    {
+      "os": "windows",
+      "arch": "amd64",
+      "libc": "msvc",
+      "editions": ["mynet", "mynet-lite", "mynet-cli"],
+      "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
+      "toolchain": {
+        "go": "go",
+        "c_gnb": "x86_64-w64-mingw32-gcc",
+        "c_utc": "x86_64-w64-mingw32-gcc",
+        "notes": "Linux 编译机通过 MinGW-w64 交叉编译；gnb 需 WINTUN_DLL"
+      }
+    },
+    {
+      "os": "windows",
+      "arch": "arm64",
+      "libc": "msvc",
+      "editions": ["mynet", "mynet-lite", "mynet-cli"],
+      "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
+      "toolchain": {
+        "go": "go",
+        "c_gnb": "aarch64-w64-mingw32-gcc",
+        "c_utc": "aarch64-w64-mingw32-gcc",
+        "notes": "需 llvm-mingw / aarch64-w64-mingw32-gcc 与对应 ARM64 OpenSSL、wintun.dll"
+      }
+    }
+  ]
+}
