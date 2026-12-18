@@ -308,7 +308,56 @@ def main():
             assert any("mynet-cli/bundle-manifest.json?" in p and "os=openwrt" in p and "sdk_series=23.05" in p for p in ctl2.files)
             ctl2.shutdown()
             thread2.join()
-    print("PU09 staged bundle, multi-platform coexistence, interrupted publish, and tamper tests passed")
+
+        # Multi-ABI OpenWrt ARM64 coexistence (aarch64_cortex-a53 + aarch64_generic sharing ABI-agnostic arm64 binaries)
+        owrt_arm64_shared = {"os": "openwrt", "arch": "arm64", "libc": "musl", "sdk_series": "24.10"}
+        owrt_a53 = {**owrt_arm64_shared, "abi": "aarch64_cortex-a53"}
+        owrt_gen = {**owrt_arm64_shared, "abi": "aarch64_generic"}
+        arm_pkgs, arm_ids = [], {}
+        for sub, prod in [("owrt24-arm64-agent", "mynet-agent"), ("owrt24-arm64-gnb", "gnb"), ("owrt24-arm64-upd", "mynet-updater")]:
+            s, bid = pkg_for(sub, prod, owrt_arm64_shared, ver="1.2.0")
+            arm_pkgs.append(s)
+            arm_ids[prod] = bid
+        a53_ipk = base / "mynet-agent_1.2.0_aarch64_cortex-a53.ipk"
+        a53_ipk.write_bytes(b"fake-ipk-cortex-a53")
+        gen_ipk = base / "mynet-agent_1.2.0_aarch64_generic.ipk"
+        gen_ipk.write_bytes(b"fake-ipk-generic")
+        abi_plan = {
+            "packages": arm_pkgs,
+            "sequence": 1,
+            "channel": "beta",
+            "issued_at": "2026-12-18T00:00:00Z",
+            "expires_at": "2026-12-25T00:00:00Z",
+            "bundles": [
+                {
+                    "edition": "mynet-cli",
+                    "target": owrt_a53,
+                    "release_version": "1.2.0",
+                    "sequence": 1,
+                    "generate_tgz": True,
+                    "installers": [{"src": a53_ipk.name, "file": "mynet-cli_openwrt_arm64_sdk-24.10_aarch64_cortex-a53_v1.2.0.ipk"}],
+                    "recommended": arm_ids,
+                },
+                {
+                    "edition": "mynet-cli",
+                    "target": owrt_gen,
+                    "release_version": "1.2.0",
+                    "sequence": 1,
+                    "generate_tgz": True,
+                    "installers": [{"src": gen_ipk.name, "file": "mynet-cli_openwrt_arm64_sdk-24.10_aarch64_generic_v1.2.0.ipk"}],
+                    "recommended": arm_ids,
+                },
+            ],
+        }
+        abi_spec, abi_stage = base / "abi.json", base / "abi-stage"
+        abi_spec.write_bytes(release.json_bytes(abi_plan))
+        subprocess.run([sys.executable, SCRIPT, "build", "--spec", abi_spec, "--out", abi_stage, "--key", key], check=True)
+        inst_names = {p.name for p in (abi_stage / "installers").iterdir()}
+        assert "mynet-cli_openwrt_arm64_sdk-24.10_aarch64_cortex-a53_v1.2.0.ipk" in inst_names
+        assert "mynet-cli_openwrt_arm64_sdk-24.10_aarch64_cortex-a53_v1.2.0.tgz" in inst_names
+        assert "mynet-cli_openwrt_arm64_sdk-24.10_aarch64_generic_v1.2.0.ipk" in inst_names
+        assert "mynet-cli_openwrt_arm64_sdk-24.10_aarch64_generic_v1.2.0.tgz" in inst_names
+    print("PU09 staged bundle, multi-platform coexistence, multi-ABI OpenWrt, interrupted publish, and tamper tests passed")
 
 
 if __name__ == "__main__":

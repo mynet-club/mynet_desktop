@@ -209,6 +209,17 @@ def bundle_slug(bundle):
     return "_".join(parts)
 
 
+def target_matches_bundle(cand_target, bundle_target):
+    if cand_target.get("platform_independent") is True:
+        return True
+    for key in ("os", "arch", "libc", "sdk_series"):
+        if (cand_target.get(key) or "") != (bundle_target.get(key) or ""):
+            return False
+    cand_abi = cand_target.get("abi") or ""
+    bundle_abi = bundle_target.get("abi") or ""
+    return cand_abi == "" or cand_abi == bundle_abi
+
+
 def stage_single_bundle(plan, bundle, output, spec_dir, packages, key_id, sign, multi=False):
     edition, version, target = (bundle[k] for k in ("edition", "release_version", "target"))
     require(edition in ("mynet", "mynet-lite", "mynet-cli")
@@ -228,7 +239,7 @@ def stage_single_bundle(plan, bundle, output, spec_dir, packages, key_id, sign, 
     bundled, entries = {}, {}
     for product, build_id in (recommended | optional).items():
         candidate, archive = packages[product, build_id]
-        require(candidate["target"] == target or candidate["target"].get("platform_independent") is True,
+        require(target_matches_bundle(candidate["target"], target),
                 f"Wrong bundle target for {product} ({build_id})")
         require(not (candidate.get("paused") or candidate.get("revoked")), f"Unavailable package {product}")
         bundled[product] = archive
@@ -274,10 +285,12 @@ def stage_single_bundle(plan, bundle, output, spec_dir, packages, key_id, sign, 
     if need_unix_tgz:
         require(edition in ("mynet-cli", "mynet-lite") and os_name in ("linux", "openwrt"),
                 "Generated tgz installer is only supported for Linux or OpenWrt")
+        tgz_parts = [edition, os_name, arch]
         if target.get("sdk_series"):
-            tgz_name = f"{edition}_{os_name}_{arch}_sdk-{target['sdk_series']}_v{version}.tgz"
-        else:
-            tgz_name = f"{edition}_{os_name}_{arch}_v{version}.tgz"
+            tgz_parts.append(f"sdk-{target['sdk_series']}")
+        if target.get("abi"):
+            tgz_parts.append(target["abi"])
+        tgz_name = f"{'_'.join(tgz_parts)}_v{version}.tgz"
         artifact = installers_dir / tgz_name
         make_unix_installer(artifact, {k: bundled[k] for k in recommended}, os_name)
         staged_artifacts.append((artifact, None))

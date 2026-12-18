@@ -42,3 +42,20 @@ sh scripts/test-package-release-ctl.sh "$STAGE" "$RELEASE_PUBLIC_KEY_FILE" /path
 ```
 
 测试 CTL 需要已安装 Composer 依赖及 PHP SQLite 和 sodium 扩展。使用临时数据库、临时存储及临时上传令牌。请给测试工具提供用于签署该阶段的测试公钥。
+
+## OpenWrt 多架构矩阵构建
+
+OpenWrt 统一发行矩阵由 `scripts/openwrt-matrix.json` 定义，统一构建入口为 `scripts/build-v2-openwrt-matrix.sh`：
+
+```sh
+# 预览 P0/全量矩阵与本机 SDK 就绪状态（无须编译）
+sh scripts/build-v2-openwrt-matrix.sh --plan --all
+
+# 构建 P0 矩阵（x86_64 / aarch64_generic / aarch64_cortex-a53），按 (series, goarch) 复用共享分包，
+# 按真实目标 SDK 生成原生 .ipk/.apk 并产出 openwrt-matrix-fragment.json
+sh scripts/build-v2-openwrt-matrix.sh \
+  --version 0.5.0-rc.16 --channel beta --series "23.05 24.10 25.12" \
+  --priority P0 --skip-missing-sdk --out /tmp/owrt-rc16 --key "$RELEASE_KEY_FILE"
+```
+
+规则与验收口径见 `mynet_ctl/docs/knowledge-base/spec/openwrt-release-matrix.md`。
