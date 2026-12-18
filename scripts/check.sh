@@ -537,6 +537,11 @@ lint_release_workflow() {
   else
     bad "verify-artifact 漏传 --pub 参数"
   fi
+  if grep -q 'REQUIRE_V2=1' "$_wf" && grep -q 'prepare-v2-installer-packages.sh' "$ROOT/scripts/release.sh"; then
+    ok "release.yml 与 release.sh 已接通 REQUIRE_V2=1 与按目标签名小包生成"
+  else
+    bad "release.yml 或 release.sh 缺少 REQUIRE_V2=1 / prepare-v2-installer-packages.sh 接线"
+  fi
 }
 
 test_release_publish() {

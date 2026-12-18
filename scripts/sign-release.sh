@@ -43,7 +43,7 @@ cmd_darwin_bin() {
   fi
   if [ -d "$_target" ]; then
     echo "▸ rcodesign 签名 macOS 二进制目录：$_target"
-    for _b in mynet mynetd mynet_tray mynet_gateway gnb gnb_ctl gnb_crypto gnb_es utcd; do
+    for _b in mynet mynetd mynet-updater mynet_tray mynet_gateway gnb gnb_ctl gnb_crypto gnb_es utcd; do
       if [ -f "$_target/$_b" ]; then
         sign_one_macho "$_target/$_b"
       fi
