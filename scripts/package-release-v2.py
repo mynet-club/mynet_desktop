@@ -190,8 +190,9 @@ exec ./bin/mynet-updater install --from-dir "$bundle_dir/packages" --root "${{1:
         tar_bytes(tar, "install.sh", install, 0o755)
         tar_bytes(tar, "bin/mynet-updater", bootstrap, 0o755)
         for product, artifact in packages.items():
-            tar.add(artifact, arcname=f"packages/{product}/{artifact.name}")
-            tar.add(Path(str(artifact) + ".sig"), arcname=f"packages/{product}/{artifact.name}.sig")
+            path = f"packages/{product}{artifact.suffix}"
+            tar.add(artifact, arcname=path)
+            tar.add(Path(str(artifact) + ".sig"), arcname=path + ".sig")
 
 
 def stage_bundle(plan, output, spec_dir, packages, key_id, sign):

@@ -123,6 +123,7 @@ def main():
                 assert f"indexes/{product}.json.sig" in offline.getnames()
         with tarfile.open(next((stage / "installers").glob("*.tgz"))) as installer:
             assert b"install --from-dir" in installer.extractfile("install.sh").read()
+            assert {f"packages/{p}.tgz.sig" for p in products} <= set(installer.getnames())
             assert installer.extractfile("bin/mynet-updater").read().startswith(b"\x7fELF")
         with ThreadingHTTPServer(("127.0.0.1", 0), CTLDouble) as ctl:
             ctl.files, ctl.posts, ctl.fail_bundle_once = {}, [], True
