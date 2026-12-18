@@ -166,7 +166,8 @@ def tar_bytes(tar, name, data, mode=0o644):
     tar.addfile(info, io.BytesIO(data))
 
 
-def make_unix_installer(destination, packages):
+def make_unix_installer(destination, packages, os_name):
+    default_root = "/usr/lib/mynet" if os_name == "openwrt" else "/opt/mynet"
     updater_archive = packages["mynet-updater"]
     with tarfile.open(updater_archive) as updater:
         bootstrap = updater.extractfile("bin/mynet-updater").read()
@@ -177,7 +178,7 @@ set -eu
 bundle_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$bundle_dir"
 printf '%s  %s\\n' '{bootstrap_digest}' bin/mynet-updater | sha256sum -c -
-target_root="${{1:-/opt/mynet}}"
+target_root="${{1:-{default_root}}}"
 if [ ! -f "$target_root/active" ] && ( [ -f "$target_root/bin/mynet" ] || [ -f "$target_root/bin/mynetd" ] ); then
   exec ./bin/mynet-updater migrate --from-dir "$bundle_dir/packages" --root "$target_root"
 fi
@@ -278,7 +279,7 @@ def stage_single_bundle(plan, bundle, output, spec_dir, packages, key_id, sign, 
         else:
             tgz_name = f"{edition}_{os_name}_{arch}_v{version}.tgz"
         artifact = installers_dir / tgz_name
-        make_unix_installer(artifact, {k: bundled[k] for k in recommended})
+        make_unix_installer(artifact, {k: bundled[k] for k in recommended}, os_name)
         staged_artifacts.append((artifact, None))
 
     require(staged_artifacts, f"Bundle {edition}/{os_name}/{arch} requires at least one installer")

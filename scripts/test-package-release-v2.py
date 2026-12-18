@@ -145,6 +145,7 @@ def main():
                 assert f"packages/{product}/pkg.tgz.sig" in offline.getnames()
                 assert f"indexes/{product}.json.sig" in offline.getnames()
         with tarfile.open(next((stage / "installers").glob("*.tgz"))) as installer:
+            assert b'${1:-/opt/mynet}' in installer.extractfile("install.sh").read()
             assert b"install --from-dir" in installer.extractfile("install.sh").read()
             assert {f"packages/{p}.tgz.sig" for p in products} <= set(installer.getnames())
             assert installer.extractfile("bin/mynet-updater").read().startswith(b"\x7fELF")
@@ -278,6 +279,8 @@ def main():
         subprocess.run([sys.executable, SCRIPT, "build", "--spec", multi_spec, "--out", multi_stage, "--key", key], check=True)
         assert (multi_stage / "release-stage.json").exists()
         assert not list(multi_stage.glob("mynet_darwin_*.bundle")), "desktop pkg must not be duplicated into .bundle"
+        with tarfile.open(next((multi_stage / "installers").glob("*openwrt*.tgz"))) as archive:
+            assert b'${1:-/usr/lib/mynet}' in archive.extractfile("install.sh").read()
         agent_idx = json.loads((multi_stage / "indexes/mynet-agent.json").read_bytes())
         assert agent_idx["sequence"] == 2
         assert len(agent_idx["candidates"]) == 3  # 1 previous linux + 1 darwin + 1 openwrt
