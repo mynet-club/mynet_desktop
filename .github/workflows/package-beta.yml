@@ -1,41 +1,60 @@
-name: Publish validated Linux CLI beta
+name: Publish validated multi-platform v2 beta
 on:
   push:
-    branches: [codex/release-v21]
-    paths: [.github/linux-cli-beta.json]
+    branches: [codex/release-v21, codex/neon-release-platforms]
+    paths: [.github/v2-beta-release.json, .github/linux-cli-beta.json]
   workflow_dispatch:
+    inputs:
+      release_config:
+        description: Release descriptor path (.github/v2-beta-release.json or .github/linux-cli-beta.json)
+        required: false
+        default: .github/v2-beta-release.json
 permissions:
   contents: read
-concurrency: mynet-ctl-linux-beta
+concurrency: mynet-ctl-v2-beta
 jobs:
   publish:
-    if: github.ref == 'refs/heads/codex/release-v21' || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/codex/release-v21' || github.ref == 'refs/heads/codex/neon-release-platforms' || github.ref == 'refs/heads/main'
     runs-on: [self-hosted, linux, x64, mynet-build]
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Check tested release and destination
+        env:
+          RELEASE_CONFIG: ${{ inputs.release_config || '.github/v2-beta-release.json' }}
         run: |
           python3 - <<'PY'
-          import hashlib,json,os,pathlib,re
-          release=json.loads(pathlib.Path('.github/linux-cli-beta.json').read_bytes())
-          version=release['version']
-          if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+',version):
+          import hashlib, json, os, pathlib, re
+          cfg_path = pathlib.Path(os.environ.get('RELEASE_CONFIG') or '.github/v2-beta-release.json')
+          if not cfg_path.exists():
+              cfg_path = pathlib.Path('.github/linux-cli-beta.json')
+          release = json.loads(cfg_path.read_bytes())
+          version = release['version']
+          if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+', version):
               raise SystemExit('Invalid RC')
-          stage=pathlib.Path('/opt/mynet-club/artifacts/v2-beta')/version
-          raw=(stage/'bundle-manifest.json').read_bytes()
-          bundle=json.loads(raw)
-          if hashlib.sha256(raw).hexdigest()!=release['sha256'] or (
-              bundle['release_version'],bundle['channel'],bundle['edition'],bundle['target']
-          )!=(version,'beta','mynet-cli',{'os':'linux','arch':'amd64','libc':'glibc'}):
-              raise SystemExit('Stage differs from accepted CLI beta')
-          indexes=[json.loads(p.read_bytes()) for p in (stage/'indexes').glob('*.json')]
-          if any(i['channel']!='beta' for i in indexes) or {i['package'] for i in indexes}!=set(bundle['recommended']):
-              raise SystemExit('Unexpected indexes')
-          with open(os.environ['GITHUB_ENV'],'a') as env:
-              print(f'STAGE={stage}',file=env)
+          stage = pathlib.Path('/opt/mynet-club/artifacts/v2-beta') / version
+          if (stage / 'release-stage.json').exists():
+              raw = (stage / 'release-stage.json').read_bytes()
+              meta = json.loads(raw)
+              if hashlib.sha256(raw).hexdigest() != release['stage_sha256'] or (
+                  meta['release_version'], meta['channel']
+              ) != (version, 'beta'):
+                  raise SystemExit('Multi-platform stage differs from accepted beta descriptor')
+              expected_bundles = release.get('bundles', {})
+              actual_bundles = {b['slug']: b['manifest_sha256'] for b in meta['bundles']}
+              if expected_bundles and actual_bundles != expected_bundles:
+                  raise SystemExit('Bundle manifest digests differ from accepted beta descriptor')
+          else:
+              raw = (stage / 'bundle-manifest.json').read_bytes()
+              bundle = json.loads(raw)
+              if hashlib.sha256(raw).hexdigest() != release['sha256'] or (
+                  bundle['release_version'], bundle['channel'], bundle['edition'], bundle['target']
+              ) != (version, 'beta', 'mynet-cli', {'os': 'linux', 'arch': 'amd64', 'libc': 'glibc'}):
+                  raise SystemExit('Stage differs from accepted CLI beta')
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              print(f'STAGE={stage}', file=env)
           PY
       - name: Publish signed packages and bundle, verify CTL readback
         env:

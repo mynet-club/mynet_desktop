@@ -1,0 +1,16 @@
+{
+  "version": "0.5.0-rc.15",
+  "channel": "beta",
+  "stage_sha256": "8ecc117a74e19d39d94195a327c7bb862aaff1bf5d91c5325dd1b0fe9f40beba",
+  "bundles": {
+    "mynet_darwin_arm64": "82b55fd6048fbe2ab66ee7a2a90b828a83a40e009df4a4a1156d0b1a9e8bdf63",
+    "mynet_windows_amd64": "5b004cd6033c1a08f18d3d1b3eded2a5ae9f701416f4c33605ade60a5869e551",
+    "mynet-lite_darwin_arm64": "0d7af525252dd9b1a27b67fa3b03b3f7f7ba57392ce5b51039af1304b2838ab8",
+    "mynet-lite_windows_amd64": "f0d32cfc8d04da2949d26ce89a812a489b025643720d4faf34bcb59be84eb7b8",
+    "mynet-lite_linux_amd64_glibc": "5724054f86b91f614b23846fe17914320a794eb62cbaa897591f06d75ef7dbd1",
+    "mynet-cli_linux_amd64_glibc": "69905ef2823cd9e3ab3057352fcce5f58b659132375ea2249ecab234f3314ffa",
+    "mynet-cli_openwrt_amd64_sdk-23.05": "58d1035c1631dda80c6e0a8df5e6ab98f56f02734582996a8487e8a9c86540f0",
+    "mynet-cli_openwrt_amd64_sdk-24.10": "67379a1ae89b4485ae66cb9f023d65dbc1c857f728aa38f67e9df131276b3493",
+    "mynet-cli_openwrt_amd64_sdk-25.12": "c5fa1247060500bb4f4955fa205abaca4d93862f852b134d597a5a90a19f9dbd"
+  }
+}

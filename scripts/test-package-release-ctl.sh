@@ -72,12 +72,34 @@ for attempt in 1 2; do
         tail -n 28 "$scratch/server.log" >&2
         exit 1
     fi
-    if [ -f "$stage/bundle-manifest.json" ]; then
-        edition=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["edition"])' "$stage/bundle-manifest.json")
-        filename=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["installers"][0]["file"])' "$stage/bundle-manifest.json")
-        for legacy in "$edition/manifest.json" "$edition/$filename"; do
-            test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/d/$legacy")" = 404
-        done
-    fi
+    python3 - "$stage" "$base" <<'PY'
+import json, pathlib, subprocess, sys
+stage, base = pathlib.Path(sys.argv[1]), sys.argv[2]
+manifests = []
+if (stage / "bundle-manifest.json").exists():
+    manifests.append(stage / "bundle-manifest.json")
+if (stage / "bundles").is_dir():
+    manifests.extend(sorted((stage / "bundles").glob("*/bundle-manifest.json")))
+for m in manifests:
+    doc = json.loads(m.read_bytes())
+    edition = doc["edition"]
+    for inst in doc["installers"]:
+        for legacy in (f"{edition}/manifest.json", f"{edition}/{inst['file']}"):
+            code = subprocess.check_output(
+                ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", f"{base}/d/{legacy}"]
+            ).decode().strip()
+            assert code == "404", f"legacy {legacy} returned {code}"
+# Verify stable channel is untouched by beta publish
+for idx in sorted((stage / "indexes").glob("*.json")):
+    doc = json.loads(idx.read_bytes())
+    if doc["channel"] == "beta":
+        code = subprocess.check_output(
+            ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
+             f"{base}/d/v2/{doc['package']}/manifest.json?channel=stable"]
+        ).decode().strip()
+        assert code == "404", f"stable index for {doc['package']} unexpectedly returned {code}"
+catalog = json.loads(subprocess.check_output(["curl", "-fsS", f"{base}/d/v2/bundles.json"]))
+assert catalog["schema"] == 2
+PY
     echo "PU09 CTL real HTTP publish/readback passed (run $attempt)"
 done

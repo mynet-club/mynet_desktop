@@ -166,14 +166,136 @@ def main():
             assert any("bundle-manifest.json" in path for path in ctl.files)
             # A new stage for the same edition/version must preserve the installer bytes.
             bad = next((stage / "installers").glob("*.tgz"))
+            orig_installer = bad.read_bytes()
             bad.write_bytes(b"tampered")
             before = len(ctl.posts)
             failed = subprocess.run(cmd, env=env, capture_output=True)
             assert failed.returncode and b"checksum changed" in failed.stderr
             assert len(ctl.posts) == before
+            bad.write_bytes(orig_installer)
             ctl.shutdown()
             thread.join()
-    print("PU09 staged bundle, interrupted publish, and tamper tests passed")
+
+        # Multi-platform bundles + product_sequences + shared mynet-gui + no duplicate desktop .bundle
+        mac_target = {"os": "darwin", "arch": "arm64", "libc": "darwin"}
+        owrt_target = {"os": "openwrt", "arch": "amd64", "libc": "musl", "sdk_series": "23.05"}
+        gui_target = {"os": "any", "arch": "all", "platform_independent": True}
+
+        def pkg_for(subdir, product, target, ext=".tgz", ver="1.1.0"):
+            d = base / subdir
+            d.mkdir(parents=True)
+            relpath = "meta/shell-identity.json" if product in ("mynet-desktop", "mynet-tray", "luci-app-mynet") else (
+                "gui/index.html" if product == "mynet-gui" else f"bin/{product}")
+            payload = b"\x7fELF synthetic fixture" if product == "mynet-updater" else b"synthetic"
+            build_id = f"multi-{subdir}"
+            manifest = {
+                "schema": 2, "package": product, "git_commit": "e" * 40,
+                "build_id": build_id, "version": ver, "target": target,
+                "provides": {}, "requires": {},
+                "install": {"restart": [], "min_updater_version": "1.0.0", "reboot_required": False},
+                "files": {relpath: release.digest(payload)},
+            }
+            with release.signing(key_path=key) as (_, sign):
+                release.write_signed(d / "MANIFEST.json", manifest, release.MANIFEST, sign)
+                archive = d / ("pkg" + ext)
+                with tarfile.open(archive, "w:gz") as tar:
+                    for p in sorted(d.iterdir()):
+                        tar.add(p, arcname=p.name)
+                    release.tar_bytes(tar, relpath, payload, 0o755)
+                (d / ("pkg" + ext + ".sig")).write_text(sign(release.file_payload(archive)) + "\n")
+            url = f"/d/{product}/builds/{build_id}/pkg{ext}"
+            cand = {field: manifest[field] for field in release.BINDING}
+            cand.update(channel="beta", size=archive.stat().st_size, unpacked_size=len(payload),
+                        url=url, signature_ref=url + ".sig", sha256=release.digest_file(archive),
+                        manifest_sha256=release.digest_file(d / "MANIFEST.json"))
+            (d / "candidate.json").write_bytes(release.json_bytes(cand))
+            return subdir, build_id
+
+        m_pkgs = []
+        m_ids = {}
+        for sub, prod, tgt in [
+            ("mac-agent", "mynet-agent", mac_target),
+            ("mac-gnb", "gnb", mac_target),
+            ("mac-upd", "mynet-updater", mac_target),
+            ("mac-utc", "utc-client", mac_target),
+            ("mac-desk", "mynet-desktop", mac_target),
+            ("shared-gui", "mynet-gui", gui_target),
+            ("owrt-agent", "mynet-agent", owrt_target),
+            ("owrt-gnb", "gnb", owrt_target),
+            ("owrt-upd", "mynet-updater", owrt_target),
+            ("owrt-luci", "luci-app-mynet", owrt_target),
+        ]:
+            s, bid = pkg_for(sub, prod, tgt)
+            m_pkgs.append(s)
+            m_ids[sub] = bid
+        mac_pkg = base / "mynet_darwin_arm64_v1.1.0.pkg"
+        mac_pkg.write_bytes(b"fake-pkg")
+        owrt_ipk = base / "mynet-agent_1.1.0_x86_64.ipk"
+        owrt_ipk.write_bytes(b"fake-ipk")
+        multi_plan = {
+            "packages": m_pkgs,
+            "sequence": 1,
+            "product_sequences": {"mynet-agent": 2, "gnb": 2, "mynet-updater": 2},
+            "previous_indexes": {
+                "mynet-agent": "stage/indexes/mynet-agent.json",
+                "gnb": "stage/indexes/gnb.json",
+                "mynet-updater": "stage/indexes/mynet-updater.json",
+            },
+            "channel": "beta",
+            "issued_at": "2026-12-18T00:00:00Z",
+            "expires_at": "2026-12-25T00:00:00Z",
+            "bundles": [
+                {
+                    "edition": "mynet",
+                    "target": mac_target,
+                    "release_version": "1.1.0",
+                    "sequence": 1,
+                    "offline_bundle": False,
+                    "installer": mac_pkg.name,
+                    "recommended": {
+                        "mynet-agent": m_ids["mac-agent"], "gnb": m_ids["mac-gnb"],
+                        "mynet-updater": m_ids["mac-upd"], "utc-client": m_ids["mac-utc"],
+                        "mynet-desktop": m_ids["mac-desk"], "mynet-gui": m_ids["shared-gui"],
+                    },
+                },
+                {
+                    "edition": "mynet-cli",
+                    "target": owrt_target,
+                    "release_version": "1.1.0",
+                    "sequence": 1,
+                    "generate_tgz": True,
+                    "installers": [{"src": owrt_ipk.name, "file": "mynet-cli_openwrt_amd64_sdk-23.05_v1.1.0.ipk"}],
+                    "recommended": {
+                        "mynet-agent": m_ids["owrt-agent"], "gnb": m_ids["owrt-gnb"],
+                        "mynet-updater": m_ids["owrt-upd"],
+                    },
+                    "optional_packages": {"luci-app-mynet": m_ids["owrt-luci"]},
+                },
+            ],
+        }
+        multi_spec, multi_stage = base / "multi.json", base / "multi-stage"
+        multi_spec.write_bytes(release.json_bytes(multi_plan))
+        subprocess.run([sys.executable, SCRIPT, "build", "--spec", multi_spec, "--out", multi_stage, "--key", key], check=True)
+        assert (multi_stage / "release-stage.json").exists()
+        assert not list(multi_stage.glob("mynet_darwin_*.bundle")), "desktop pkg must not be duplicated into .bundle"
+        agent_idx = json.loads((multi_stage / "indexes/mynet-agent.json").read_bytes())
+        assert agent_idx["sequence"] == 2
+        assert len(agent_idx["candidates"]) == 3  # 1 previous linux + 1 darwin + 1 openwrt
+        with ThreadingHTTPServer(("127.0.0.1", 0), CTLDouble) as ctl2:
+            ctl2.files, ctl2.posts, ctl2.fail_bundle_once = {}, [], False
+            thread2 = Thread(target=ctl2.serve_forever, daemon=True)
+            thread2.start()
+            base_url = f"http://127.0.0.1:{ctl2.server_port}"
+            env = os.environ | {"CTL_TOKEN": "test-token"}
+            # Publish previous stage first so archived candidate readback succeeds
+            subprocess.run([sys.executable, SCRIPT, "publish", "--stage", stage, "--ctl", base_url, "--pub", public], env=env, check=True)
+            subprocess.run([sys.executable, SCRIPT, "publish", "--stage", multi_stage, "--ctl", base_url, "--pub", public], env=env, check=True)
+            subprocess.run([sys.executable, SCRIPT, "publish", "--stage", multi_stage, "--ctl", base_url, "--pub", public], env=env, check=True)
+            assert any("mynet/bundle-manifest.json?" in p and "os=darwin" in p and "arch=arm64" in p for p in ctl2.files)
+            assert any("mynet-cli/bundle-manifest.json?" in p and "os=openwrt" in p and "sdk_series=23.05" in p for p in ctl2.files)
+            ctl2.shutdown()
+            thread2.join()
+    print("PU09 staged bundle, multi-platform coexistence, interrupted publish, and tamper tests passed")
 
 
 if __name__ == "__main__":
