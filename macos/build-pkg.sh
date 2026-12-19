@@ -160,25 +160,10 @@ else
   if [ -f "$AGENT_DIST/mynet_tray" ]; then
     install -m 0755 "$AGENT_DIST/mynet_tray" "$APP/MacOS/MyNet"
   fi
-# 图标：优先用预生成的 AppIcon.icns；否则从 png 现场转
+# Use the same rounded icon as build-darwin-app.sh. Never fall back to the square PNG.
 ICNS_SRC="$SCRIPT_DIR/../assets/AppIcon.icns"
-ICON_SRC="${ICON_SRC:-$SCRIPT_DIR/../assets/icon.png}"
-if [ -f "$ICNS_SRC" ]; then
-  cp "$ICNS_SRC" "$APP/Resources/AppIcon.icns"
-elif [ -f "$ICON_SRC" ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
-  ISET="$STAGE/MyNet.iconset"
-  mkdir -p "$ISET"
-  sips -z 16 16   "$ICON_SRC" --out "$ISET/icon_16x16.png" >/dev/null
-  sips -z 32 32   "$ICON_SRC" --out "$ISET/diana@example.net" >/dev/null
-  sips -z 32 32   "$ICON_SRC" --out "$ISET/icon_32x32.png" >/dev/null
-  sips -z 64 64   "$ICON_SRC" --out "$ISET/nancy@example.org" >/dev/null
-  sips -z 128 128 "$ICON_SRC" --out "$ISET/icon_128x128.png" >/dev/null
-  sips -z 256 256 "$ICON_SRC" --out "$ISET/ivan@example.com" >/dev/null
-  sips -z 256 256 "$ICON_SRC" --out "$ISET/icon_256x256.png" >/dev/null
-  sips -z 512 512 "$ICON_SRC" --out "$ISET/ethan@example.com" >/dev/null
-  sips -z 512 512 "$ICON_SRC" --out "$ISET/icon_512x512.png" >/dev/null
-  iconutil -c icns "$ISET" -o "$APP/Resources/AppIcon.icns" 2>/dev/null || true
-fi
+[ -s "$ICNS_SRC" ] || { echo "Missing AppIcon.icns: run node scripts/build-macos-icon.cjs" >&2; exit 1; }
+install -m 644 "$ICNS_SRC" "$APP/Resources/AppIcon.icns"
 cat > "$APP/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
