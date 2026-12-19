@@ -12,6 +12,7 @@ pub const ENV_LOCAL_API: &str = "MYNET_LOCAL_API";
 
 pub const NODE_STATUS_PATH: &str = "/api/v1/node-status";
 pub const COMMAND_PATH: &str = "/api/v1/command";
+pub const DAEMON_QUIT_PATH: &str = "/api/v1/daemon/quit";
 pub const ACCEL_STATUS_PATH: &str = "/api/v1/acceleration/status";
 pub const ACCEL_INSTALL_PATH: &str = "/api/v1/acceleration/install";
 pub const ACCEL_CONFIG_PATH: &str = "/api/v1/acceleration";
@@ -1018,6 +1019,20 @@ impl LocalApiClient {
         self.post_json_checked(COMMAND_PATH, &payload)
     }
 
+    /// POST /api/v1/daemon/quit：退出本机 mynetd（停 utcd/utc-edge、兜底停隧道并 bootout/sc stop）。
+    pub fn daemon_quit(&self) -> Result<(), String> {
+        self.post_json_checked(DAEMON_QUIT_PATH, &serde_json::json!({}))
+    }
+
+    /// 托盘「退出应用」干净收尾（完全对齐 mynet_tray/tray.go shutdownApp）：
+    /// 1) POST /api/v1/command ["service", "stop"]（停 dns-hook + 复位 DNS + 停 gnb + 清路由）；
+    /// 2) POST /api/v1/daemon/quit（清 want_running + 停 utcd + 停并退出 mynetd）。
+    /// 服务本就不在线或报错时不阻塞桌面壳退出。
+    pub fn shutdown_app(&self) {
+        let _ = self.run_tunnel_op(TunnelOp::Stop);
+        let _ = self.daemon_quit();
+    }
+
     /// GET /api/v1/upgrade/status：查询本机 mynetd 静默升级策略与状态。
     pub fn get_upgrade_status(&self) -> Result<UpgradeStatusData, String> {
         let url = self.route_url(UPGRADE_STATUS_PATH);
@@ -1589,5 +1604,27 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
         assert_eq!(parsed["client_type"], "desktop");
         assert_eq!(parsed["tray_bundled"], true);
+    }
+
+    #[test]
+    fn shutdown_app_calls_service_stop_then_daemon_quit_with_origin() {
+        let (addr, captured) = spawn_test_server_seq(vec![
+            ("200 OK", r#"{"success":true,"data":{}}"#),
+            ("200 OK", r#"{"success":true,"message":"正在退出本机服务"}"#),
+        ]);
+        let client = LocalApiClient::new(&addr);
+        client.shutdown_app();
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[0].request_line, "POST /api/v1/command HTTP/1.1");
+        assert_eq!(reqs[1].request_line, "POST /api/v1/daemon/quit HTTP/1.1");
+        let expected_origin = format!("http://{addr}");
+        assert_eq!(reqs[0].origin.as_deref(), Some(expected_origin.as_str()));
+        assert_eq!(reqs[1].origin.as_deref(), Some(expected_origin.as_str()));
+        let stop_body: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+        assert_eq!(stop_body, serde_json::json!({"argv": ["service", "stop"]}));
+        let quit_body: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
+        assert_eq!(quit_body, serde_json::json!({}));
     }
 }

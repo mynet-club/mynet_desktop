@@ -5,6 +5,7 @@ use crate::local_api::{
     DIAG_PATH, PANEL_PATH, PRO_PANEL_PATH,
 };
 use crate::updater;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -52,6 +53,8 @@ struct TrayState {
     consecutive_down: u8,
 }
 
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
 struct TrayMenuHandles<R: Runtime> {
     status: MenuItem<R>,
     peers: MenuItem<R>,
@@ -65,6 +68,35 @@ struct TrayMenuHandles<R: Runtime> {
     accel_toggle: MenuItem<R>,
     autostart: MenuItem<R>,
     check_update: MenuItem<R>,
+    quit: MenuItem<R>,
+}
+
+/// 干净退出整个应用（对齐 mynet_tray/tray.go shutdownApp）：
+/// 先隐藏窗口并防重入，后台线程执行 service stop（停 dns-hook / 复位 DNS / 停 gnb / 清路由）
+/// + POST /api/v1/daemon/quit（停 utcd 与 mynetd），完成后再退出桌面壳进程。
+pub fn request_clean_quit<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    api: Arc<LocalApiClient>,
+    quit_item: Option<MenuItem<R>>,
+) {
+    if QUITTING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    if let Some(item) = quit_item {
+        let _ = item.set_text("正在退出…");
+        let _ = item.set_enabled(false);
+    }
+    if let Some(win) = app_handle.get_webview_window("main") {
+        let _ = win.hide();
+    }
+    let handle = app_handle.clone();
+    thread::spawn(move || {
+        api.shutdown_app();
+        handle.exit(0);
+    });
 }
 
 pub fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
@@ -268,7 +300,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     )?;
     let check_update = MenuItem::with_id(app, ID_CHECK_UPDATE, "检查更新", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, ID_RELOAD, "重新加载页面", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, ID_QUIT, "退出客户端", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, ID_QUIT, "退出应用", true, None::<&str>)?;
 
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -313,6 +345,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         accel_toggle,
         autostart,
         check_update,
+        quit,
     });
     let state = Arc::new(Mutex::new(TrayState {
         busy: false,
@@ -495,8 +528,12 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                 reload_main_window(app_handle);
             }
             ID_QUIT => {
-                // 仅退出桌面客户端本身，绝不停后台 mynetd 服务。
-                app_handle.exit(0);
+                // 对齐 mynet_tray：退出应用 = 停隧道（gnb/路由/DNS复位）+ 停 mynetd + 退壳。
+                request_clean_quit(
+                    app_handle,
+                    Arc::clone(&click_api),
+                    Some(click_handles.quit.clone()),
+                );
             }
             _ => {}
         });

@@ -8,7 +8,7 @@ pub mod updater;
 
 use local_api::{LocalApiClient, ProbePayload, UpgradeConfigPatch, UpgradeStatusData, PANEL_PATH};
 use std::sync::Arc;
-use tauri::{AppHandle, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_opener::OpenerExt;
 use updater::{DesktopUpdateSnapshot, UpdaterState};
@@ -169,6 +169,15 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running MyNet Desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building MyNet Desktop")
+        .run(|app_handle, event| {
+            if let RunEvent::ExitRequested { api, code, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                    let state = app_handle.state::<AppState>();
+                    tray::request_clean_quit(app_handle, Arc::clone(&state.api), None);
+                }
+            }
+        });
 }
