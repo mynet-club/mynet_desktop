@@ -72,6 +72,7 @@ fn candidate_token_paths() -> Vec<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
+        paths.push(PathBuf::from("/opt/mynet/var/assistant-operator.token"));
         paths.push(PathBuf::from("/Library/Application Support/MyNet/var/assistant-operator.token"));
         if let Ok(home) = std::env::var("HOME") {
             paths.push(
@@ -236,6 +237,7 @@ fn post_with_bearer(
     payload: &serde_json::Value,
 ) -> Result<(u16, serde_json::Value), String> {
     let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(90))
         .no_proxy()
         .build()
@@ -419,6 +421,14 @@ fn native_preview(
             let labels = domains.iter().filter_map(|d| d.as_str()).collect::<Vec<_>>();
             format!("{} {} 个加速域名：{}", verb, domains.len(), labels.join("、"))
         }
+        Some("local.repair.restart_gnb") | Some("local.repair.apply_config") | Some("local.repair.run") => {
+            display.title = "组网服务".into();
+            match preview["action_id"].as_str() {
+                Some("restart-gnb") => "重启本机 GNB 组网服务，当前隧道会短暂断开。".into(),
+                Some("apply-config") => "重新应用本机当前组网配置，路由和连接可能短暂变化。".into(),
+                _ => return Err("请在诊断页核对修复操作".into()),
+            }
+        }
         _ => return Err("请在对应的设备管理页确认此操作".into()),
     };
     Ok(display)
@@ -428,7 +438,27 @@ pub fn confirm_and_execute_interactive(
     api: &LocalApiClient,
     input: &AssistantConfirmExecuteInput,
 ) -> Result<AssistantConfirmExecuteOutput, String> {
-    let token = read_assistant_token()
+    let addr = api.base().parse::<std::net::SocketAddr>().ok();
+    if !addr.is_some_and(|a| a.ip().is_loopback()) && api.base() != "localhost:8096" {
+        return Err("可信确认仅用于本机服务".into());
+    }
+    let token = read_assistant_token();
+    // The macOS system service owns /opt/mynet/var (0700). Only request
+    // elevation for the installed daemon, after an explicit confirmation.
+    #[cfg(target_os = "macos")]
+    let token = token.or_else(|| {
+        if api.base() != "127.0.0.1:8096" && api.base() != "localhost:8096" {
+            return None;
+        }
+        let result = Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(r#"do shell script "/bin/cat /opt/mynet/var/assistant-operator.token" with administrator privileges"#)
+            .output().ok()?;
+        if !result.status.success() { return None; }
+        let value = String::from_utf8(result.stdout).ok()?.trim().to_owned();
+        (value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit())).then_some(value)
+    });
+    let token = token
         .ok_or_else(|| "未检测到本机可信助手令牌，请确认 mynetd 已升级并正常运行".to_string())?;
     let display = native_preview(api, &token, input)?;
     let confirmed = prompt_native_confirmation(&display)?;
@@ -555,5 +585,38 @@ mod tests {
         assert!(reqs[0].2.contains("\"host_dialog_confirm\""));
         assert!(reqs[1].0.starts_with("POST /api/v1/assistant/operations/execute "));
         assert!(reqs[1].2.contains("\"nonce-secret-xyz\""));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "Interactive only. Requires a temporary console daemon on 18096."]
+fn isolated_desktop_confirmation() {
+    let api = LocalApiClient::new("127.0.0.1:18096");
+    let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
+    let host = std::env::var("MYNET_HOME").unwrap();
+    assert!(host.starts_with("/private/tmp/mynet-assistant-"));
+    let domain = "assistant-check.example";
+    for (action, cancel) in [("add", true), ("add", false), ("remove", false)] {
+        let response: serde_json::Value = client.post(api.route_url("/api/v1/assistant/operations/preview"))
+            .json(&serde_json::json!({"name":"local.accel.domains.manage","session_id":"native-check",
+                "arguments":{"action":action,"domains":[domain]}}))
+            .send().unwrap().json().unwrap();
+        assert_eq!(response["success"],true);
+        let p = &response["preview"];
+        let input: AssistantConfirmExecuteInput = serde_json::from_value(serde_json::json!({
+            "actor_id":"local-user","session_id":"native-check","operation_id":p["operation_id"],
+            "target_device_id":p["target_identity"],"normalized_params_digest":p["normalized_params_digest"],
+            "pre_state_version":p["pre_state_version"],"title":"ignored"
+        })).unwrap();
+        eprintln!("native prompt: {action}, expect cancel={cancel}");
+        let result = confirm_and_execute_interactive(&api,&input).unwrap();
+        assert_eq!(result.cancelled,cancel);
+        if !cancel { assert!(result.success && result.verified, "state={}", result.state); }
+        let state: serde_json::Value = client.get(api.route_url("/api/v1/acceleration")).send().unwrap().json().unwrap();
+        assert_eq!(state["success"],true);
+        let present = state["data"]["custom_domains"].as_array().is_some_and(|v|v.iter().any(|d|d==domain));
+        assert_eq!(present, !cancel && action=="add");
+        eprintln!("readback: present={present}");
     }
 }
