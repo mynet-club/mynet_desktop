@@ -1,0 +1,498 @@
+use crate::local_api::{safe_text, LocalApiClient, MAX_CMD_BODY_BYTES};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const ASSISTANT_CONFIRM_PATH: &str = "/api/v1/assistant/operations/confirm";
+pub const ASSISTANT_EXECUTE_PATH: &str = "/api/v1/assistant/operations/execute";
+pub const ASSISTANT_CANCEL_PATH: &str = "/api/v1/assistant/operations/cancel";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrustedHostStatus {
+    pub available: bool,
+    pub channel: String,
+    pub native_dialog: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AssistantConfirmExecuteInput {
+    pub operation_id: String,
+    pub actor_id: String,
+    pub session_id: String,
+    pub target_device_id: String,
+    pub normalized_params_digest: String,
+    pub pre_state_version: String,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub target_label: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub impact_note: String,
+    #[serde(default)]
+    pub confirm_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssistantConfirmExecuteOutput {
+    pub success: bool,
+    pub cancelled: bool,
+    pub channel: String,
+    #[serde(default)]
+    pub operation_id: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub revision: i64,
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub result: serde_json::Value,
+    #[serde(default)]
+    pub recovery_spec: serde_json::Value,
+}
+
+fn candidate_token_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(home) = std::env::var("MYNET_HOME") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            paths.push(Path::new(trimmed).join("var").join("assistant-operator.token"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        paths.push(PathBuf::from("/Library/Application Support/MyNet/var/assistant-operator.token"));
+        if let Ok(home) = std::env::var("HOME") {
+            paths.push(
+                Path::new(&home)
+                    .join("Library/Application Support/MyNet/var/assistant-operator.token"),
+            );
+            paths.push(Path::new(&home).join(".mynet/var/assistant-operator.token"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        paths.push(PathBuf::from("/etc/mynet/var/assistant-operator.token"));
+        if let Ok(home) = std::env::var("HOME") {
+            paths.push(Path::new(&home).join(".mynet/var/assistant-operator.token"));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(pd) = std::env::var("ProgramData") {
+            paths.push(Path::new(&pd).join("MyNet").join("var").join("assistant-operator.token"));
+        }
+    }
+    paths
+}
+
+/// Reads the local assistant operator token strictly inside the native Rust host.
+/// This token MUST NEVER be serialized or returned to the WebView or JS runtime.
+pub fn read_assistant_token() -> Option<String> {
+    if let Ok(tok) = std::env::var("MYNET_ASSISTANT_OPERATOR_TOKEN") {
+        let trimmed = tok.trim();
+        if trimmed.len() >= 16 {
+            return Some(trimmed.to_string());
+        }
+    }
+    for path in candidate_token_paths() {
+        if let Ok(raw) = fs::read_to_string(&path) {
+            let trimmed = raw.trim();
+            if trimmed.len() >= 16 {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn trusted_host_status() -> TrustedHostStatus {
+    TrustedHostStatus {
+        available: read_assistant_token().is_some(),
+        channel: "desktop_native".to_string(),
+        native_dialog: true,
+    }
+}
+
+fn generate_host_event_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    format!("host-dialog-{pid}-{nanos:x}")
+}
+
+fn escape_applescript(input: &str) -> String {
+    input
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "")
+}
+
+/// Presents a native OS confirmation dialog outside the WebView so that no web script
+/// or LLM output can forge a user click event.
+pub fn prompt_native_confirmation(input: &AssistantConfirmExecuteInput) -> Result<bool, String> {
+    let title = safe_text(&input.title, 80);
+    let target = if input.target_label.trim().is_empty() {
+        safe_text(&input.target_device_id, 64)
+    } else {
+        safe_text(&input.target_label, 64)
+    };
+    let summary = safe_text(&input.summary, 220);
+    let impact = safe_text(&input.impact_note, 180);
+    let confirm_btn = if input.confirm_label.trim().is_empty() {
+        "确认执行".to_string()
+    } else {
+        safe_text(&input.confirm_label, 24)
+    };
+
+    let mut body = format!("设备：{target}");
+    if !summary.is_empty() {
+        body.push_str(&format!("\n\n{summary}"));
+    }
+    if !impact.is_empty() {
+        body.push_str(&format!("\n\n影响说明：{impact}"));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "display dialog \"{}\" with title \"MyNet · {}\" buttons {{\"取消\", \"{}\"}} default button \"{}\" cancel button \"取消\"",
+            escape_applescript(&body),
+            escape_applescript(&title),
+            escape_applescript(&confirm_btn),
+            escape_applescript(&confirm_btn),
+        );
+        let output = Command::new("osascript")
+            .arg("-e")
+            .arg(script)
+            .output()
+            .map_err(|e| format!("无法拉起系统确认弹窗：{e}"))?;
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            return Ok(stdout.contains(&confirm_btn));
+        }
+        return Ok(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(output) = Command::new("zenity")
+            .args([
+                "--question",
+                "--title",
+                &format!("MyNet · {title}"),
+                "--text",
+                &body,
+                "--ok-label",
+                &confirm_btn,
+                "--cancel-label",
+                "取消",
+            ])
+            .output()
+        {
+            return Ok(output.status.success());
+        }
+        return Err("未检测到系统原生确认弹窗组件（zenity）".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let ps_body = body.replace('\'', "''");
+        let ps_title = format!("MyNet · {title}").replace('\'', "''");
+        let ps = format!(
+            "Add-Type -AssemblyName PresentationFramework; $r = [System.Windows.MessageBox]::Show('{ps_body}','{ps_title}','YesNo','Question'); if ($r -eq 'Yes') {{ exit 0 }} else {{ exit 1 }}"
+        );
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .output()
+            .map_err(|e| format!("无法拉起系统确认弹窗：{e}"))?;
+        return Ok(output.status.success());
+    }
+
+    #[allow(unreachable_code)]
+    Err("当前平台暂不支持原生确认弹窗".to_string())
+}
+
+fn post_with_bearer(
+    api: &LocalApiClient,
+    token: &str,
+    path: &str,
+    payload: &serde_json::Value,
+) -> Result<(u16, serde_json::Value), String> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .no_proxy()
+        .build()
+        .map_err(|e| format!("创建本机 HTTP 客户端失败：{e}"))?;
+    let resp = client
+        .post(api.route_url(path))
+        .header(ORIGIN, api.origin())
+        .header(CONTENT_TYPE, "application/json")
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .json(payload)
+        .send()
+        .map_err(|e| format!("本机服务连接失败：{e}"))?;
+    let status = resp.status().as_u16();
+    let mut buf = Vec::new();
+    resp.take((MAX_CMD_BODY_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|_| "读取本机服务响应失败".to_string())?;
+    let val: serde_json::Value = serde_json::from_slice(&buf)
+        .map_err(|_| format!("本机服务返回无效 JSON（HTTP {status}）"))?;
+    Ok((status, val))
+}
+
+fn strip_sensitive_fields(val: &mut serde_json::Value) {
+    if let Some(obj) = val.as_object_mut() {
+        obj.remove("confirmation_nonce");
+        obj.remove("local_token");
+        obj.remove("auth_token");
+        obj.remove("assistant_token");
+        for (_, v) in obj.iter_mut() {
+            strip_sensitive_fields(v);
+        }
+    } else if let Some(arr) = val.as_array_mut() {
+        for item in arr.iter_mut() {
+            strip_sensitive_fields(item);
+        }
+    }
+}
+
+/// Core confirm -> execute pipeline using a caller-provided token & user confirmation event.
+/// Keeps `confirmation_nonce` strictly inside Rust memory.
+pub fn confirm_and_execute_with_token(
+    api: &LocalApiClient,
+    token: &str,
+    input: &AssistantConfirmExecuteInput,
+    user_event_id: &str,
+) -> Result<AssistantConfirmExecuteOutput, String> {
+    let confirm_req = serde_json::json!({
+        "operation_id": input.operation_id,
+        "actor_id": input.actor_id,
+        "session_id": input.session_id,
+        "target_device_id": input.target_device_id,
+        "normalized_params_digest": input.normalized_params_digest,
+        "pre_state_version": input.pre_state_version,
+        "user_event_id": user_event_id,
+        "user_event_type": "host_dialog_confirm",
+        "user_confirmed": true,
+    });
+
+    let (confirm_status, confirm_json) =
+        post_with_bearer(api, token, ASSISTANT_CONFIRM_PATH, &confirm_req)?;
+    if confirm_status != 200 || confirm_json["success"] != true {
+        return Ok(AssistantConfirmExecuteOutput {
+            success: false,
+            cancelled: false,
+            channel: "desktop_native".to_string(),
+            operation_id: input.operation_id.clone(),
+            state: confirm_json["state"].as_str().unwrap_or("failed").to_string(),
+            verified: false,
+            revision: confirm_json["revision"].as_i64().unwrap_or(0),
+            code: confirm_json["code"].as_str().unwrap_or("confirm_failed").to_string(),
+            message: confirm_json["message"]
+                .as_str()
+                .unwrap_or("可信确认未通过")
+                .to_string(),
+            result: serde_json::Value::Null,
+            recovery_spec: serde_json::Value::Null,
+        });
+    }
+
+    let nonce = confirm_json["confirmation_nonce"]
+        .as_str()
+        .ok_or_else(|| "本机服务未返回一次性确认凭据".to_string())?
+        .to_string();
+
+    let idem_key = input
+        .idempotency_key
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&input.operation_id);
+
+    let exec_req = serde_json::json!({
+        "operation_id": input.operation_id,
+        "confirmation_nonce": nonce,
+        "actor_id": input.actor_id,
+        "session_id": input.session_id,
+        "target_device_id": input.target_device_id,
+        "normalized_params_digest": input.normalized_params_digest,
+        "idempotency_key": idem_key,
+    });
+
+    let (exec_status, mut exec_json) =
+        post_with_bearer(api, token, ASSISTANT_EXECUTE_PATH, &exec_req)?;
+    strip_sensitive_fields(&mut exec_json);
+
+    let ok = exec_status == 200 && exec_json["success"] == true;
+    Ok(AssistantConfirmExecuteOutput {
+        success: ok,
+        cancelled: false,
+        channel: "desktop_native".to_string(),
+        operation_id: exec_json["operation_id"]
+            .as_str()
+            .unwrap_or(&input.operation_id)
+            .to_string(),
+        state: exec_json["state"]
+            .as_str()
+            .unwrap_or(if ok { "succeeded" } else { "failed" })
+            .to_string(),
+        verified: exec_json["verified"].as_bool().unwrap_or(false),
+        revision: exec_json["revision"].as_i64().unwrap_or(0),
+        code: exec_json["code"].as_str().unwrap_or("").to_string(),
+        message: exec_json["message"].as_str().unwrap_or("").to_string(),
+        result: exec_json.get("result").cloned().unwrap_or(serde_json::Value::Null),
+        recovery_spec: exec_json
+            .get("recovery_spec")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    })
+}
+
+/// Interactive Desktop confirmation + execution entry point.
+pub fn confirm_and_execute_interactive(
+    api: &LocalApiClient,
+    input: &AssistantConfirmExecuteInput,
+) -> Result<AssistantConfirmExecuteOutput, String> {
+    let token = read_assistant_token()
+        .ok_or_else(|| "未检测到本机可信助手令牌，请确认 mynetd 已升级并正常运行".to_string())?;
+    let confirmed = prompt_native_confirmation(input)?;
+    if !confirmed {
+        return Ok(AssistantConfirmExecuteOutput {
+            success: false,
+            cancelled: true,
+            channel: "desktop_native".to_string(),
+            operation_id: input.operation_id.clone(),
+            state: "cancelled".to_string(),
+            verified: false,
+            revision: 0,
+            code: "user_cancelled".to_string(),
+            message: "已取消操作".to_string(),
+            result: serde_json::Value::Null,
+            recovery_spec: serde_json::Value::Null,
+        });
+    }
+    let event_id = generate_host_event_id();
+    confirm_and_execute_with_token(api, &token, input, &event_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+
+    #[test]
+    fn strip_sensitive_fields_removes_nonce_recursively() {
+        let mut v = serde_json::json!({
+            "success": true,
+            "confirmation_nonce": "secret-nonce",
+            "nested": { "assistant_token": "tok-123", "ok": 1 }
+        });
+        strip_sensitive_fields(&mut v);
+        assert!(v.get("confirmation_nonce").is_none());
+        assert!(v["nested"].get("assistant_token").is_none());
+        assert_eq!(v["nested"]["ok"], 1);
+    }
+
+    #[test]
+    fn confirm_and_execute_keeps_nonce_in_rust_and_sends_bearer() {
+        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let captured = Arc::new(Mutex::new(Vec::<(String, Option<String>, String)>::new()));
+        let cap_clone = Arc::clone(&captured);
+
+        thread::spawn(move || {
+            let responses = [
+                r#"{"success":true,"operation_id":"op-1","revision":2,"state":"awaiting_confirm","confirmation_nonce":"nonce-secret-xyz"}"#,
+                r#"{"success":true,"operation_id":"op-1","revision":5,"state":"succeeded","verified":true,"result":{"enabled":false}}"#,
+            ];
+            for body in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req_line = String::new();
+                let _ = reader.read_line(&mut req_line);
+                let mut auth = None;
+                let mut clen = 0usize;
+                loop {
+                    let mut line = String::new();
+                    let n = reader.read_line(&mut line).unwrap_or(0);
+                    if n == 0 || line == "\r\n" || line == "\n" {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("authorization") {
+                            auth = Some(v.trim().to_string());
+                        } else if k.trim().eq_ignore_ascii_case("content-length") {
+                            clen = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut req_body = vec![0u8; clen];
+                if clen > 0 {
+                    let _ = reader.read_exact(&mut req_body);
+                }
+                cap_clone.lock().unwrap().push((
+                    req_line.trim().to_string(),
+                    auth,
+                    String::from_utf8_lossy(&req_body).to_string(),
+                ));
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let api = LocalApiClient::new(&addr);
+        let input = AssistantConfirmExecuteInput {
+            operation_id: "op-1".to_string(),
+            actor_id: "desktop-user".to_string(),
+            session_id: "sess-1".to_string(),
+            target_device_id: "local:fp-1".to_string(),
+            normalized_params_digest: "digest-1".to_string(),
+            pre_state_version: "pre-1".to_string(),
+            idempotency_key: Some("idem-1".to_string()),
+            title: "关闭 DNS 加速".to_string(),
+            target_label: "本机".to_string(),
+            summary: "关闭后将使用系统默认 DNS。".to_string(),
+            impact_note: String::new(),
+            confirm_label: "确认关闭".to_string(),
+        };
+
+        let out = confirm_and_execute_with_token(&api, "strong-secret-token-123456", &input, "host-dialog-001")
+            .expect("confirm+execute ok");
+        assert!(out.success);
+        assert!(out.verified);
+        assert_eq!(out.state, "succeeded");
+        let serialized = serde_json::to_string(&out).unwrap();
+        assert!(!serialized.contains("nonce-secret-xyz"));
+        assert!(!serialized.contains("strong-secret-token-123456"));
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs[0].0.starts_with("POST /api/v1/assistant/operations/confirm "));
+        assert_eq!(reqs[0].1.as_deref(), Some("Bearer strong-secret-token-123456"));
+        assert!(reqs[0].2.contains("\"host_dialog_confirm\""));
+        assert!(reqs[1].0.starts_with("POST /api/v1/assistant/operations/execute "));
+        assert!(reqs[1].2.contains("\"nonce-secret-xyz\""));
+    }
+}
