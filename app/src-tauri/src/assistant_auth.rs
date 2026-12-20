@@ -134,6 +134,7 @@ fn generate_host_event_id() -> String {
     format!("host-dialog-{pid}-{nanos:x}")
 }
 
+#[cfg(target_os = "macos")]
 fn escape_applescript(input: &str) -> String {
     input
         .replace('\\', "\\\\")
@@ -151,8 +152,9 @@ pub fn prompt_native_confirmation(input: &AssistantConfirmExecuteInput) -> Resul
     } else {
         safe_text(&input.target_label, 64)
     };
-    let summary = safe_text(&input.summary, 220);
+    let summary = safe_text(&input.summary, 2048);
     let impact = safe_text(&input.impact_note, 180);
+    #[cfg(not(target_os = "windows"))]
     let confirm_btn = if input.confirm_label.trim().is_empty() {
         "确认执行".to_string()
     } else {
@@ -364,13 +366,72 @@ pub fn confirm_and_execute_with_token(
 }
 
 /// Interactive Desktop confirmation + execution entry point.
+// Build the native prompt from the daemon's stored preview, never WebView labels.
+fn native_preview(
+    api: &LocalApiClient,
+    token: &str,
+    input: &AssistantConfirmExecuteInput,
+) -> Result<AssistantConfirmExecuteInput, String> {
+    let response = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(api.route_url("/api/v1/assistant/operations/status"))
+        .query(&[("operation_id", input.operation_id.as_str())])
+        .bearer_auth(token)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|_| "无法读取待确认操作，请重新预览".to_string())?;
+    let op: serde_json::Value = serde_json::from_reader(response.take(MAX_CMD_BODY_BYTES as u64))
+        .map_err(|_| "操作预览格式无效".to_string())?;
+    if op["state"] != "awaiting_confirm"
+        || op["operation_id"] != input.operation_id
+        || op["target_identity"] != input.target_device_id
+        || op["actor_id"] != input.actor_id
+        || op["session_id"] != input.session_id
+        || op["normalized_params_digest"] != input.normalized_params_digest
+        || op["pre_state_version"] != input.pre_state_version
+    {
+        return Err("操作已变化，请重新预览".into());
+    }
+    let preview = &op["redacted_evidence"]["preflight"];
+    let mut display = input.clone();
+    display.target_label = format!("本机 · {}", input.target_device_id);
+    display.confirm_label = "确认执行".into();
+    display.impact_note.clear();
+    display.title = "域名加速".into();
+    display.summary = match op["action_id"].as_str() {
+        Some("local.accel.toggle") => match preview["target_enabled"].as_bool() {
+            Some(true) => "开启本机域名加速，已配置域名将使用加速策略。".into(),
+            Some(false) => "关闭本机域名加速，保留域名列表。".into(),
+            None => return Err("未找到目标开关状态".into()),
+        },
+        Some("local.accel.domains.manage") => {
+            let (verb, key) = match preview["action"].as_str() {
+                Some("add") => ("添加", "added_domains"),
+                Some("remove") => ("移除", "removed_domains"),
+                _ => return Err("请重新生成域名变更预览".into()),
+            };
+            let domains = preview[key].as_array().ok_or("缺少域名变更清单")?;
+            if domains.is_empty() { return Err("没有需要变更的域名".into()); }
+            let labels = domains.iter().filter_map(|d| d.as_str()).collect::<Vec<_>>();
+            format!("{} {} 个加速域名：{}", verb, domains.len(), labels.join("、"))
+        }
+        _ => return Err("请在对应的设备管理页确认此操作".into()),
+    };
+    Ok(display)
+}
+
 pub fn confirm_and_execute_interactive(
     api: &LocalApiClient,
     input: &AssistantConfirmExecuteInput,
 ) -> Result<AssistantConfirmExecuteOutput, String> {
     let token = read_assistant_token()
         .ok_or_else(|| "未检测到本机可信助手令牌，请确认 mynetd 已升级并正常运行".to_string())?;
-    let confirmed = prompt_native_confirmation(input)?;
+    let display = native_preview(api, &token, input)?;
+    let confirmed = prompt_native_confirmation(&display)?;
     if !confirmed {
         return Ok(AssistantConfirmExecuteOutput {
             success: false,
