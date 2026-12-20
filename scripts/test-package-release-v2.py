@@ -175,6 +175,17 @@ def main():
             assert ctl.posts.count("/api/v2/package-artifacts") == 3
             assert ctl.posts.count("/api/v2/bundle-installers") == 1
             assert any("bundle-manifest.json" in path for path in ctl.files)
+            before = len(ctl.posts)
+            readonly = cmd + ["--verify-only"]
+            subprocess.run(readonly, env=os.environ | {"CTL_TOKEN": ""}, check=True)
+            subprocess.run(cmd, env=env, check=True)
+            assert len(ctl.posts) == before, "unchanged stage should not POST"
+            artifact = next(k for k in ctl.files if "/builds/" in k and k.endswith(".tgz"))
+            saved = ctl.files.pop(artifact)
+            failed = subprocess.run(readonly, env=env, capture_output=True)
+            assert failed.returncode and b"Missing online artifacts" in failed.stderr
+            assert len(ctl.posts) == before
+            ctl.files[artifact] = saved
             # A new stage for the same edition/version must preserve the installer bytes.
             bad = next((stage / "installers").glob("*.tgz"))
             orig_installer = bad.read_bytes()
@@ -412,8 +423,18 @@ def main():
         subprocess.run([sys.executable, SCRIPT, "verify-stage", "--stage", good_stage, "--pub", public], check=True)
 
         # 3) Matrix plan scripts must resolve independent component versions (never stamping bundle 0.5.0-rc.16 onto updater/gnb/utc).
+        # Keep this historical rc.16 fixture independent of sibling checkout versions.
+        workspace = base / "matrix-workspace"
+        for name, content in {
+            "mynet_agent/mynet/upgrade/generation_v2.go": 'const UpdaterVersionV2 = "1.1.1"',
+            "mynet_gnb/version": "1.6.9",
+            "mynet_utc/VERSION": "1.3.0",
+        }.items():
+            source = workspace / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(content + "\n")
         plat_plan = subprocess.check_output(
-            ["sh", str(SCRIPT.with_name("build-v2-platform-matrix.sh")), "--plan", "--version", "0.5.0-rc.16"],
+            ["sh", str(SCRIPT.with_name("build-v2-platform-matrix.sh")), "--plan", "--workspace", str(workspace), "--version", "0.5.0-rc.16"],
             text=True,
         )
         assert "mynet-agent=0.5.0-rc.16" in plat_plan, plat_plan
@@ -421,7 +442,7 @@ def main():
         assert "gnb=1.6.9" in plat_plan, plat_plan
         assert "utc-client=1.3.0-rc.16" in plat_plan, plat_plan
         owrt_plan = subprocess.check_output(
-            ["sh", str(SCRIPT.with_name("build-v2-openwrt-matrix.sh")), "--plan", "--version", "0.5.0-rc.16"],
+            ["sh", str(SCRIPT.with_name("build-v2-openwrt-matrix.sh")), "--plan", "--workspace", str(workspace), "--version", "0.5.0-rc.16"],
             text=True,
         )
         assert "mynet-updater=1.1.1" in owrt_plan and "gnb=1.6.9" in owrt_plan, owrt_plan

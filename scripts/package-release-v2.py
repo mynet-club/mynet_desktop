@@ -515,7 +515,10 @@ class CTL:
         response = self.work / "response"
         cmd = ["curl", "--silent", "--show-error", "--connect-timeout", "15", "--max-time", "300",
                "-H", "Accept: application/json", "-o", str(response), "-w", "%{http_code}"]
-        if fields is not None:
+        if fields is None:
+            cmd += ["--retry", "2", "--retry-all-errors", "--speed-limit", "1024", "--speed-time", "20"]
+        else:
+            require(self.token, "Read-only verification cannot upload")
             cmd += ["--header", "@-"]
             for key, value in fields.items():
                 cmd += ["--form-string", f"{key}={value}"]
@@ -538,7 +541,7 @@ class CTL:
 def check_remote_index(client, endpoint, query, document, local, domain, verify):
     status, response = client.request(endpoint + query, allowed=(200, 404))
     if status == 404:
-        return
+        return False
     raw = response.read_bytes()
     _, response = client.request(endpoint + ".sig" + query)
     verify(domain_payload(domain, raw), response.read_text())
@@ -558,6 +561,7 @@ def check_remote_index(client, endpoint, query, document, local, domain, verify)
     elif document["release_version"] == existing["release_version"]:
         for field in ("recommended", "optional_packages", "installers"):
             require(existing.get(field) == document.get(field), "Bundle version already binds different contents")
+    return raw == local.read_bytes()
 
 
 def check_download(client, endpoint, expected):
@@ -632,8 +636,8 @@ def stage_entries(stage, verify):
 
 
 def publish(args):
-    token = os.environ.get("CTL_TOKEN", "")
-    require(token and "\n" not in token and "\r" not in token, "Set CTL_TOKEN in the environment")
+    token = "" if args.verify_only else os.environ.get("CTL_TOKEN", "")
+    require(args.verify_only or token and "\n" not in token and "\r" not in token, "Set CTL_TOKEN in the environment")
     pub = decode_key(args.pub.read_text())
     stage = args.stage.resolve()
     with tempfile.TemporaryDirectory(prefix="mynet-pu09-publish-") as directory, signing(public_key=pub) as (_, verify):
@@ -644,18 +648,28 @@ def publish(args):
             product = doc["package"]
             endpoint = f"/d/v2/{product}/manifest.json"
             query = "?" + urlencode({"channel": doc["channel"]})
-            check_remote_index(client, endpoint, query, doc, path, INDEX, verify)
+            current = check_remote_index(client, endpoint, query, doc, path, INDEX, verify)
             readback = f'/d/v2/{product}/sequences/{doc["sequence"]}/manifest.json'
-            index_jobs.append((path, doc, query, readback))
+            if current:
+                verify_readback(client, readback, query, path)
+                print(f"Current: {product} sequence {doc['sequence']}", flush=True)
+            else:
+                index_jobs.append((path, doc, query, readback))
         bundle_jobs = []
         for bpath, bundle in bundles:
             edition = bundle["edition"]
             target = {k: v for k, v in bundle["target"].items()
                       if k in ("os", "arch", "libc", "sdk_series", "abi")}
             query = "?" + urlencode({"channel": bundle["channel"], **target})
-            check_remote_index(client, f"/d/v2/{edition}/bundle-manifest.json",
-                               query, bundle, bpath, BUNDLE, verify)
-            bundle_jobs.append((bpath, bundle, edition, query))
+            endpoint = f"/d/v2/{edition}/bundle-manifest.json"
+            if check_remote_index(client, endpoint, query, bundle, bpath, BUNDLE, verify):
+                verify_readback(client, f'/d/v2/{edition}/sequences/{bundle["sequence"]}/bundle-manifest.json',
+                                query, bpath)
+            else:
+                bundle_jobs.append((bpath, bundle, edition, query))
+
+        if args.verify_only:
+            require(not index_jobs and not bundle_jobs, "Latest online metadata differs from stage")
 
         missing_packages = []
         for (product, build_id), (candidate, archive) in packages.items():
@@ -677,7 +691,14 @@ def publish(args):
             else:
                 check_installer_signature(item, artifact)
 
+        if args.verify_only:
+            require(not missing_packages and not missing_installers, "Missing online artifacts")
+            print(f"OK: verified online {len(indexes)} indexes, {len(packages)} staged packages, "
+                  f"{len(bundles)} bundles, {len(installers)} installers")
+            return
+
         for product, build_id, candidate, archive, signature in missing_packages:
+            print(f"Uploading {product} {build_id}", flush=True)
             client.request("/api/v2/package-artifacts",
                            dict(package=product, build_id=build_id, sha256=candidate["sha256"],
                                 signature=signature.read_text().strip()), {"file": archive}, allowed=(200, 201))
@@ -704,6 +725,7 @@ def publish(args):
                                 signature=Path(str(path) + ".sig").read_text().strip()),
                            {"index": path}, allowed=(200, 201))
             verify_readback(client, readback, index_query, path)
+            verify_readback(client, f'/d/v2/{doc["package"]}/manifest.json', index_query, path)
 
         for bpath, bundle, edition, query in bundle_jobs:
             client.request("/api/v2/bundle-manifests",
@@ -712,6 +734,7 @@ def publish(args):
                            {"manifest": bpath}, allowed=(200, 201))
             verify_readback(client, f'/d/v2/{edition}/sequences/{bundle["sequence"]}/bundle-manifest.json',
                             query, bpath)
+            verify_readback(client, f'/d/v2/{edition}/bundle-manifest.json', query, bpath)
 
 
 def check_payload(args):
@@ -750,6 +773,7 @@ def main():
     builder.add_argument("--out", type=Path, required=True)
     builder.add_argument("--key", type=Path, required=True)
     publisher = commands.add_parser("publish")
+    publisher.add_argument("--verify-only", action="store_true", help="Check published stage without credentials or writes")
     publisher.add_argument("--stage", type=Path, required=True)
     publisher.add_argument("--ctl", required=True)
     publisher.add_argument("--pub", type=Path, required=True)

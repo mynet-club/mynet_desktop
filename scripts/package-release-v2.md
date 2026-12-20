@@ -2,6 +2,24 @@
 
 `package-release-v2.py` 汇总构建机签好的小包。输入使用 `mynet_agent/scripts/package-v2.sh` 的产物目录。工具使用 Python 3.11、OpenSSL 3 和 curl。
 
+## 从 100.20 直接发布
+
+本机通过 rsync 同步源码到编译机。在 100.20 构建并签名，将暂存目录保留在 `/opt/mynet-club/artifacts/` 下。回到本机的 `mynet_desktop` 目录运行以下命令，参数是编译机上的绝对路径。
+
+```sh
+# 发布或续发，使用本机环境中的 CTL_TOKEN
+scripts/publish-v2-10020.sh publish "$STAGE"
+
+# 已发布版本的只读核验，无需 CTL_TOKEN
+scripts/publish-v2-10020.sh verify "$STAGE"
+```
+
+入口只向编译机同步发布脚本。上传和回读都由 100.20 直接访问 CTL。本机只用客户端在线升级本机需要的包。核验会检查当前通道和指定序号的清单、签名以及本次暂存的产物。通道已切换到更新版本时，旧暂存目录不能通过当前通道核验。
+
+断线后用相同目录续发，已匹配的索引无需重复提交。需要重新打包时，使用新构建 ID 和新暂存目录，重新生成归档及签名。
+
+## 构建计划
+
 单包索引发布可只提供 `packages` 和索引头。下面的计划同时生成 Linux CLI 安装器与离线介质。路径相对于计划文件。用实际产物里的 build ID 替换示例值。续发时增加 `sequence`，并在 `previous_indexes` 中提供当前已签名索引的本地副本及同名 `.sig`。
 
 ```json
