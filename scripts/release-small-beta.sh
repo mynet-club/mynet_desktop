@@ -35,6 +35,7 @@ else
   snapshot mynet_agent "${2:-HEAD}"
   snapshot mynet_gui "${3:-HEAD}"
   cp "$here"/{package-release-v2.py,sign-apple.py,sign-release.sh,build-small-beta.sh} "$work/"
+  # shellcheck disable=SC2029
   remote=$(ssh "$host" "mktemp -d '$base/small-$version.XXXXXXXX'")
   [[ $remote == "$base/small-$version."???????? ]] || exit 1
   stage=$remote/stage
