@@ -306,6 +306,14 @@ for c in cells:
         sys.exit(f"✗ 期望产出 1 个 mynet-agent.{c['native_ext']}，实际: {agent_pkgs}")
     native_src = agent_pkgs[0]
 
+    # OpenWrt 一键安装走原生包：mynet-cli（mynet-agent 包，内置 updater/gnb v2 分包）
+    # 之外还必须带上 luci-app-mynet 原生包，否则装完没有 LuCI 向导可打开
+    # （独立 TGZ 的 recommended 只有 agent/updater/gnb，不带 LuCI 页面文件）。
+    luci_pkgs = sorted(cell_out.glob(f"luci-app-mynet*.{c['native_ext']}"))
+    if len(luci_pkgs) != 1:
+        sys.exit(f"✗ 期望产出 1 个 luci-app-mynet.{c['native_ext']}，实际: {luci_pkgs}")
+    luci_src = luci_pkgs[0]
+
     target_obj = {
         "os": "openwrt",
         "arch": c["goarch"],
@@ -321,10 +329,16 @@ for c in cells:
         "release_version": version,
         "sequence": 1,
         "generate_tgz": True,
-        "installers": [{
-            "src": str(native_src.relative_to(out_dir)),
-            "file": c["native_installer_file"],
-        }],
+        "installers": [
+            {
+                "src": str(native_src.relative_to(out_dir)),
+                "file": c["native_installer_file"],
+            },
+            {
+                "src": str(luci_src.relative_to(out_dir)),
+                "file": luci_src.name,
+            },
+        ],
         "recommended": {
             prod: sb["pkg_dirs"][prod]["build_id"]
             for prod in ("mynet-agent", "mynet-updater", "gnb")
