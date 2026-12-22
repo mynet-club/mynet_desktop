@@ -36,20 +36,30 @@ def require(valid, message):
         raise ValueError(message)
 
 
-def parse_semver(version):
-    m = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", version)
-    require(m is not None, f"Invalid SemVer 2.0.0 version: {version}")
-    core = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+def parse_semver(version, allow_four=False):
+    pat = (
+        r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?"
+        if allow_four
+        else r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?"
+    )
+    m = re.fullmatch(pat, version)
+    require(m is not None, f"Invalid version: {version}")
+    if allow_four:
+        core = (int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4) or 0))
+        pre_raw = m.group(5)
+    else:
+        core = (int(m.group(1)), int(m.group(2)), int(m.group(3)), 0)
+        pre_raw = m.group(4)
     pre = []
-    if m.group(4):
-        for part in m.group(4).split("."):
+    if pre_raw:
+        for part in pre_raw.split("."):
             pre.append((0, int(part)) if part.isdigit() else (1, part))
     return core, pre
 
 
-def semver_gte(left, right):
-    lc, lp = parse_semver(left)
-    rc, rp = parse_semver(right)
+def semver_gte(left, right, allow_four=False):
+    lc, lp = parse_semver(left, allow_four=allow_four)
+    rc, rp = parse_semver(right, allow_four=allow_four)
     if lc != rc:
         return lc > rc
     if not lp and not rp:
