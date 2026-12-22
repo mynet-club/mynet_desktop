@@ -2,6 +2,20 @@
 
 `package-release-v2.py` 汇总构建机签好的小包。输入使用 `mynet_agent/scripts/package-v2.sh` 的产物目录。工具使用 Python 3.11、OpenSSL 3 和 curl。
 
+## 一键发布桌面 beta 小包
+
+在本机 `mynet_desktop` 目录执行。下例发布 Agent 和 GUI 两个仓库当前 HEAD 的已提交内容，未提交修改不会进入构建。也可以在版本号后依次指定 Agent 和 GUI 的本地分支或提交。
+
+```sh
+scripts/release-small-beta.sh 0.5.0-rc.16.14
+```
+
+使用环境中的 CTL_TOKEN 或由 CTL_TOKEN_FILE 指向的本地发布凭据。脚本从本机同步独立快照，在 100.20 上测试、打包、签名和上传，再校验 beta 索引及全部六个产物。目标包括 macOS 和 Linux 的 arm64、amd64，Windows amd64，以及通用 GUI。脚本仅查询本机更新计划，不安装更新，不推送 Git 分支或标签。
+
+若编译机访问 CTL 返回 HTTP 410 而本机正常，设置 `MYNET_LOCAL_PUBLISH=1` 执行同一命令。本机获取通道索引，并在构建后取回签名产物和公钥执行上传及回读。构建、校验、签名仍在 100.20 上完成。
+
+若上传中断，使用输出中的 `scripts/release-small-beta.sh --resume <暂存目录>` 续发同一份签名产物。已发布的版本号不可重复使用。
+
 ## 从 100.20 直接发布
 
 本机通过 rsync 同步源码到编译机。在 100.20 构建并签名，将暂存目录保留在 `/opt/mynet-club/artifacts/` 下。回到本机的 `mynet_desktop` 目录运行以下命令，参数是编译机上的绝对路径。

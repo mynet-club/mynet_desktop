@@ -1,3 +1,4 @@
+pub mod assistant_auth;
 pub mod clipboard;
 pub mod daemon;
 pub mod local_api;
@@ -6,6 +7,9 @@ pub mod tray;
 pub mod tray_lock;
 pub mod updater;
 
+use assistant_auth::{
+    AssistantConfirmExecuteInput, AssistantConfirmExecuteOutput, TrustedHostStatus,
+};
 use local_api::{LocalApiClient, ProbePayload, UpgradeConfigPatch, UpgradeStatusData, PANEL_PATH};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -106,6 +110,31 @@ async fn send_desktop_client_hello(
         .map_err(|e| format!("client-hello task error: {e}"))?
 }
 
+#[tauri::command]
+fn assistant_trusted_host_status() -> TrustedHostStatus {
+    assistant_auth::trusted_host_status()
+}
+
+#[tauri::command]
+async fn confirm_and_execute_assistant_operation(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    input: AssistantConfirmExecuteInput,
+) -> Result<AssistantConfirmExecuteOutput, String> {
+    let current_url = window
+        .url()
+        .map_err(|e| format!("无法校验当前窗口来源：{e}"))?;
+    if !navigation::is_allowed_navigation(&current_url, state.api.base()) {
+        return Err("当前窗口来源不在本机可信白名单内，拒绝执行确认".to_string());
+    }
+    let api = Arc::clone(&state.api);
+    tauri::async_runtime::spawn_blocking(move || {
+        assistant_auth::confirm_and_execute_interactive(&api, &input)
+    })
+    .await
+    .map_err(|e| format!("assistant confirm task error: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let api = Arc::new(LocalApiClient::from_env());
@@ -139,7 +168,9 @@ pub fn run() {
             get_desktop_update_status,
             check_desktop_update,
             install_desktop_update,
-            send_desktop_client_hello
+            send_desktop_client_hello,
+            assistant_trusted_host_status,
+            confirm_and_execute_assistant_operation
         ])
         .setup(move |app| {
             let nav_handle = app.handle().clone();
