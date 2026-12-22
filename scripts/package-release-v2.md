@@ -12,6 +12,8 @@ scripts/release-small-beta.sh 0.5.0-rc.16.14
 
 使用环境中的 CTL_TOKEN 或由 CTL_TOKEN_FILE 指向的本地发布凭据。脚本从本机同步独立快照，在 100.20 上测试、打包、签名和上传，再校验 beta 索引及全部六个产物。目标包括 macOS 和 Linux 的 arm64、amd64，Windows amd64，以及通用 GUI。脚本仅查询本机更新计划，不安装更新，不推送 Git 分支或标签。
 
+若编译机访问 CTL 返回 HTTP 410 而本机正常，设置 `MYNET_LOCAL_PUBLISH=1` 执行同一命令。本机获取通道索引，并在构建后取回签名产物和公钥执行上传及回读。构建、校验、签名仍在 100.20 上完成。
+
 若上传中断，使用输出中的 `scripts/release-small-beta.sh --resume <暂存目录>` 续发同一份签名产物。已发布的版本号不可重复使用。
 
 ## 从 100.20 直接发布

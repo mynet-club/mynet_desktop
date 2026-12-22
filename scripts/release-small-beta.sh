@@ -14,15 +14,16 @@ if [[ -z ${CTL_TOKEN:-} ]]; then
   [[ -s $token_file ]] || { echo 'Missing CTL_TOKEN or CTL_TOKEN_FILE' >&2; exit 1; }
   CTL_TOKEN=$(cat "$token_file")
 fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 if [[ ${1:-} == --resume ]]; then
   [[ $# == 2 && $2 == "$base/"*/stage ]] || usage
   stage=$2
+  [[ $stage =~ ^/opt/mynet-club/artifacts/v2-beta/[a-zA-Z0-9._-]+/stage$ && $stage != *..* ]] || usage
 else
   [[ $# == 1 || $# == 3 ]] || usage
   version=${1#v}
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+\.[0-9]+$ ]] || usage
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
   snapshot() {
     local repo=$1 ref=$2 sha
     sha=$(git -C "$root/$repo" rev-parse --verify "$ref^{commit}")
@@ -38,12 +39,28 @@ else
   [[ $remote == "$base/small-$version."???????? ]] || exit 1
   stage=$remote/stage
   echo "Build: $remote"
+  if [[ ${MYNET_LOCAL_PUBLISH:-0} == 1 ]]; then
+    for product in mynet-agent mynet-gui; do
+      for suffix in '' .sig; do
+        curl -fsS --retry 3 --max-time 60 "https://ctl.mynet.club/d/v2/$product/manifest.json$suffix?channel=beta" -o "$work/$product.json$suffix"
+      done
+    done
+  fi
   rsync -az "$work/" "$host:$remote/"
   ssh -n -o ServerAliveInterval=15 "$host" "cd '$remote' && bash build-small-beta.sh '$version'"
 fi
 echo "Resume: $0 --resume $stage"
-CTL_TOKEN="$CTL_TOKEN" "$here/publish-v2-10020.sh" publish "$stage"
-"$here/publish-v2-10020.sh" verify "$stage"
+if [[ ${MYNET_LOCAL_PUBLISH:-0} == 1 ]]; then
+  export PATH="/opt/homebrew/opt/openssl@3/bin:/usr/local/opt/openssl@3/bin:$PATH"
+  rsync -az "$host:$stage/" "$work/stage/"
+  rsync -az "$host:/opt/secrets/mynet-release-signing/ed25519.pub" "$work/"
+  args=(--stage "$work/stage" --ctl https://ctl.mynet.club --pub "$work/ed25519.pub")
+  CTL_TOKEN="$CTL_TOKEN" python3 "$here/package-release-v2.py" publish "${args[@]}"
+  python3 "$here/package-release-v2.py" publish --verify-only "${args[@]}"
+else
+  CTL_TOKEN="$CTL_TOKEN" "$here/publish-v2-10020.sh" publish "$stage"
+  "$here/publish-v2-10020.sh" verify "$stage"
+fi
 echo "Beta verified: $stage"
 
 # A local client is optional. Only read the same plan shown by Update Center.

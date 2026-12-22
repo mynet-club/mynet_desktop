@@ -8,6 +8,7 @@ export PACKAGE_KEY_FILE=/opt/secrets/mynet-release-signing/ed25519.key
 trap 'echo "Build failed at line $LINENO. Logs: $B" >&2' ERR
 for product in mynet-agent mynet-gui; do
   for suffix in '' .sig; do
+    [[ ! -s "$product.json$suffix" ]] || continue
     curl --fail --silent --show-error --retry 3 --max-time 60 \
       "https://ctl.mynet.club/d/v2/$product/manifest.json$suffix?channel=beta" -o "$product.json$suffix"
   done
@@ -33,12 +34,12 @@ with open('spec.json','x') as f:
     json.dump(dict(channel='beta',sequence=1,issued_at=stamp(0),expires_at=stamp(19),
                    previous_indexes=previous,product_sequences=seq,packages=packages,bundles=[]),f)
 PY
-(cd mynet_agent && go test ./mynet ./mynetd/localapi -run Share > "$B/agent-test.log" 2>&1)
+(cd mynet_agent && go test ./mynet ./mynetd/localapi ./cmd/mynetd ./shared/domain -run 'Share|GatewayDNS|GatewayDns|Proxy|CIDR' > "$B/agent-test.log" 2>&1)
 (
   cd mynet_gui
   npm ci --prefer-offline --no-audit --no-fund > "$B/deps.log" 2>&1
   node_modules/.bin/vue-tsc --noEmit > "$B/types.log" 2>&1
-  node_modules/.bin/vitest run src/pages/extreme src/services/peer src/services/ai > "$B/gui-test.log" 2>&1
+  node_modules/.bin/vitest run src/pages/local/LocalSplitPage.test.ts src/pages/extreme src/services/peer src/services/ai > "$B/gui-test.log" 2>&1
   PACKAGE_OUTPUT=$B/mynet-gui sh ../mynet_agent/scripts/package-v2.sh mynet-gui > "$B/gui.log" 2>&1
 )
 mkdir gui-dist
