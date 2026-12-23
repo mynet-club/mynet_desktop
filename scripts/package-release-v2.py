@@ -299,9 +299,9 @@ def stage_single_bundle(plan, bundle, output, spec_dir, packages, key_id, sign, 
     require(edition in ("mynet", "mynet-lite", "mynet-cli")
             and re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", version), "Invalid edition or release version")
     os_name, arch = target["os"], target["arch"]
-    default = {"mynet-updater", "mynet-agent", "gnb"}
+    default = {"mynet-updater", "mynet-agent", "gnb", "utc-client"}
     if edition != "mynet-cli":
-        default |= {"mynet-gui", "utc-client"}
+        default |= {"mynet-gui"}
     if edition == "mynet":
         default.add("mynet-desktop")
     if edition == "mynet-lite" and os_name in ("darwin", "windows"):
