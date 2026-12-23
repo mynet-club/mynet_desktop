@@ -160,6 +160,7 @@ component_versions = {
     "mynet-agent": version,
     "mynet-updater": os.environ.get("UPDATER_VERSION", "").lstrip("v") or m_upd.group(1),
     "gnb": os.environ.get("GNB_VERSION", "").lstrip("v") or (workspace / "mynet_gnb/version").read_text(encoding="utf-8").strip(),
+    "utc-client": os.environ.get("UTC_VERSION", "").lstrip("v") or (workspace / "mynet_utc/VERSION").read_text(encoding="utf-8").strip(),
 }
 
 if plan_only:
@@ -178,8 +179,9 @@ out_dir = Path(os.environ["OUT_DIR"]).resolve()
 key_file = Path(os.environ["KEY_FILE"]).resolve()
 agent_repo = workspace / "mynet_agent"
 gnb_repo = workspace / "mynet_gnb"
+utc_repo = workspace / "mynet_utc"
 openwrt_repo = workspace / "mynet_openwrt"
-for r in (agent_repo, gnb_repo, openwrt_repo):
+for r in (agent_repo, gnb_repo, utc_repo, openwrt_repo):
     if not r.is_dir():
         sys.exit(f"✗ 缺少源码仓库目录: {r}")
 
@@ -232,11 +234,14 @@ for c in cells:
             "STAGING_DIR": staging_dir,
         }
         pkg_dirs = {}
-        for prod, repo in (("mynet-agent", agent_repo), ("mynet-updater", agent_repo), ("gnb", gnb_repo)):
+        for prod, repo in (("mynet-agent", agent_repo), ("mynet-updater", agent_repo), ("gnb", gnb_repo), ("utc-client", utc_repo)):
             pout = sdir / prod
             penv = dict(base_env)
             penv["VERSION"] = component_versions[prod]
             penv["PACKAGE_OUTPUT"] = str(pout)
+            if prod == "utc-client":
+                penv["OPENWRT_SDK"] = str(sdk_dir)
+                penv["PACKAGE_STATIC"] = "0"
             if prod == "gnb":
                 penv["PACKAGE_CC"] = str(cc)
                 penv["PACKAGE_STRIP"] = str(strip)
@@ -264,7 +269,7 @@ for c in cells:
         flat_v2.mkdir()
         bins_dir.mkdir()
         gnb_bins.mkdir()
-        for prod in ("mynet-agent", "mynet-updater", "gnb"):
+        for prod in ("mynet-agent", "mynet-updater", "gnb", "utc-client"):
             pout = pkg_dirs[prod]["dir"]
             shutil.copyfile(pout / "pkg.tgz", flat_v2 / f"{prod}.tgz")
             shutil.copyfile(pout / "pkg.tgz.sig", flat_v2 / f"{prod}.tgz.sig")
@@ -341,7 +346,7 @@ for c in cells:
         ],
         "recommended": {
             prod: sb["pkg_dirs"][prod]["build_id"]
-            for prod in ("mynet-agent", "mynet-updater", "gnb")
+            for prod in ("mynet-agent", "mynet-updater", "gnb", "utc-client")
         },
     })
 
