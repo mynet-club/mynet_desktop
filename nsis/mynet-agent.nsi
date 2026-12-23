@@ -361,13 +361,14 @@ FunctionEnd
 
 Function AddToPath
   FileOpen $0 "$TEMP\mynet-path-add.ps1" w
-  ; $$ → 字面 $（给 PowerShell）；$INSTDIR / $\r$\n 仍由 NSIS 展开
+  ; $$ → 字面 $（给 PowerShell）；$INSTDIR / $APPDATA / $\r$\n 仍由 NSIS 展开
+  ; 让 ProgramData\MyNet\bin（含 active generation 转发 shim *.cmd）排在 Program Files\MyNet\bin 前面，
+  ; 避免直接敲 mynet 时命中底层旧静态 mynet.exe。
+  FileWrite $0 '$$shim = "$APPDATA\MyNet\bin"$\r$\n'
   FileWrite $0 '$$b = "$INSTDIR\bin"$\r$\n'
-  FileWrite $0 '$$p = [Environment]::GetEnvironmentVariable("Path","Machine")$\r$\n'
-  FileWrite $0 'if (($$p -split ";") -notcontains $$b) {$\r$\n'
-  FileWrite $0 '  $$n = if ($$p) { "$$p;$$b" } else { $$b }$\r$\n'
-  FileWrite $0 '  [Environment]::SetEnvironmentVariable("Path", $$n, "Machine")$\r$\n'
-  FileWrite $0 '}$\r$\n'
+  FileWrite $0 '$$parts = @(([Environment]::GetEnvironmentVariable("Path","Machine") -split ";") | Where-Object { $$_ -and $$_ -ne $$shim -and $$_ -ne $$b })$\r$\n'
+  FileWrite $0 '$$n = (@($$shim, $$b) + $$parts) -join ";"$\r$\n'
+  FileWrite $0 '[Environment]::SetEnvironmentVariable("Path", $$n, "Machine")$\r$\n'
   FileClose $0
   nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$TEMP\mynet-path-add.ps1"'
   Pop $0
@@ -376,9 +377,9 @@ FunctionEnd
 
 Function un.RemoveFromPath
   FileOpen $0 "$TEMP\mynet-path-del.ps1" w
+  FileWrite $0 '$$shim = "$APPDATA\MyNet\bin"$\r$\n'
   FileWrite $0 '$$b = "$INSTDIR\bin"$\r$\n'
-  FileWrite $0 '$$p = [Environment]::GetEnvironmentVariable("Path","Machine")$\r$\n'
-  FileWrite $0 '$$n = (($$p -split ";") | Where-Object { $$_ -ne $$b }) -join ";"$\r$\n'
+  FileWrite $0 '$$n = (([Environment]::GetEnvironmentVariable("Path","Machine") -split ";") | Where-Object { $$_ -and $$_ -ne $$shim -and $$_ -ne $$b }) -join ";"$\r$\n'
   FileWrite $0 '[Environment]::SetEnvironmentVariable("Path", $$n, "Machine")$\r$\n'
   FileClose $0
   nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$TEMP\mynet-path-del.ps1"'
