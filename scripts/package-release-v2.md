@@ -16,6 +16,17 @@ scripts/release-small-beta.sh 0.5.0-rc.16.14
 
 若上传中断，使用输出中的 `scripts/release-small-beta.sh --resume <暂存目录>` 续发同一份签名产物。已发布的版本号不可重复使用。
 
+## 上传桌面原生安装器（Windows `.exe` / macOS `.pkg`）
+
+`release-small-beta.sh` 只发布组件小包（`mynet-agent` + `mynet-gui`），不包含桌面安装器。产出的 `.exe` / `.pkg` + `.sig` 使用以下脚本单独上传并回读校验（实际路径为 `/d/v2/{edition}/installers/{file}`，**不是** `/d/v2/mynet-desktop/installers/`）：
+
+```sh
+scripts/publish-desktop-installer.sh \
+  --edition mynet \
+  --file dist/mynet_windows_amd64_v0.5.0-rc.16.exe \
+  --sig dist/mynet_windows_amd64_v0.5.0-rc.16.exe.sig
+```
+
 ## 从 100.20 直接发布
 
 本机通过 rsync 同步源码到编译机。在 100.20 构建并签名，将暂存目录保留在 `/opt/mynet-club/artifacts/` 下。回到本机的 `mynet_desktop` 目录运行以下命令，参数是编译机上的绝对路径。
