@@ -15,7 +15,7 @@ use tauri::{App, AppHandle, Manager, Runtime};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use url::Url;
 
-const POLL_INTERVAL: Duration = Duration::from_secs(3);
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const DISCONNECT_FALLBACK_THRESHOLD: u8 = 2;
 
 const ID_STATUS: &str = "tray_status";
@@ -559,7 +559,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     // 启动后台静默更新巡检（45s 后首检，每 6h 巡检一次）
     updater::spawn_background_updater(app.handle().clone(), handles.check_update.clone());
 
-    // 每 3 秒后台轮询本机 8096 节点状态与加速状态，并在连续断连时自动回退诊断页。
+    // 每 2 秒后台轮询本机 8096 节点状态与加速状态，并在连续断连时自动回退诊断页。
     let poll_app = app.handle().clone();
     thread::spawn(move || loop {
         let outcome = api.probe_node_status();
