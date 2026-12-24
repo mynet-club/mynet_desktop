@@ -20,6 +20,7 @@ WORKSPACE_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd)
 VERSION=""
 UPDATER_VERSION=""
 GNB_VERSION=""
+UTC_VERSION="${UTC_VERSION:-}"
 CHANNEL="beta"
 SERIES_FILTER=""
 ARCH_FILTER=""
@@ -36,6 +37,7 @@ while [ "$#" -gt 0 ]; do
     --version) VERSION="$2"; shift 2 ;;
     --updater-version) UPDATER_VERSION="$2"; shift 2 ;;
     --gnb-version) GNB_VERSION="$2"; shift 2 ;;
+    --utc-version) UTC_VERSION="$2"; shift 2 ;;
     --channel) CHANNEL="$2"; shift 2 ;;
     --series) SERIES_FILTER="$2"; shift 2 ;;
     --arch|--arches) ARCH_FILTER="$2"; shift 2 ;;
@@ -79,7 +81,7 @@ if [ "$PKG_RELEASE" -lt 1000 ]; then
   exit 1
 fi
 
-export MATRIX_JSON VERSION UPDATER_VERSION GNB_VERSION CHANNEL SERIES_FILTER ARCH_FILTER PRIORITY_FILTER
+export MATRIX_JSON VERSION UPDATER_VERSION GNB_VERSION UTC_VERSION CHANNEL SERIES_FILTER ARCH_FILTER PRIORITY_FILTER
 export OUT_DIR KEY_FILE SDK_ROOT WORKSPACE_ROOT PKG_RELEASE PLAN_ONLY SKIP_MISSING_SDK
 
 exec python3 - << 'PYEOF'
@@ -156,11 +158,13 @@ gen_go = (workspace / "mynet_agent/mynet/upgrade/generation_v2.go").read_text(en
 m_upd = re.search(r'^const\s+UpdaterVersionV2\s*=\s*"([^"]+)"', gen_go, re.M)
 if not m_upd:
     sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
+utc_base = (workspace / "mynet_utc/VERSION").read_text(encoding="utf-8").strip()
+prerelease = "-" + version.split("-", 1)[1] if "-" in version else ""
 component_versions = {
     "mynet-agent": version,
     "mynet-updater": os.environ.get("UPDATER_VERSION", "").lstrip("v") or m_upd.group(1),
     "gnb": os.environ.get("GNB_VERSION", "").lstrip("v") or (workspace / "mynet_gnb/version").read_text(encoding="utf-8").strip(),
-    "utc-client": os.environ.get("UTC_VERSION", "").lstrip("v") or (workspace / "mynet_utc/VERSION").read_text(encoding="utf-8").strip(),
+    "utc-client": os.environ.get("UTC_VERSION", "").lstrip("v") or (utc_base + prerelease),
 }
 
 if plan_only:

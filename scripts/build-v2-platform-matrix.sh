@@ -191,7 +191,7 @@ if openwrt_delegated:
         "--channel", channel,
         "--arch", owrt_arches,
         "--priority", "P0",
-        "--skip-missing-sdk",
+        "--utc-version", component_versions["utc-client"],
         "--workspace", str(workspace),
         "--out", str(owrt_out),
         "--key", str(key_file),
