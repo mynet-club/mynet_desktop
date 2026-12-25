@@ -112,7 +112,7 @@ if [ -z "$V2_PACKAGES_DIR" ]; then
   install -m 0755 "$AGENT_DIST/mynet"         "$PAYLOAD/opt/mynet/bin/"
   install -m 0755 "$AGENT_DIST/mynetd"        "$PAYLOAD/opt/mynet/bin/"
 fi
-if [ -n "$UPDATER_BIN" ] && [ -f "$UPDATER_BIN" ]; then
+if [ -z "$V2_PACKAGES_DIR" ] && [ -n "$UPDATER_BIN" ] && [ -f "$UPDATER_BIN" ]; then
   install -m 0755 "$UPDATER_BIN"            "$PAYLOAD/opt/mynet/bin/mynet-updater"
 fi
 if [ -n "$V2_PACKAGES_DIR" ] && [ -d "$V2_PACKAGES_DIR" ]; then

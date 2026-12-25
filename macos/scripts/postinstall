@@ -34,23 +34,34 @@ chown -R root:wheel "$PREFIX" "$MYNET_HOME" "/Library/Application Support/MyNet"
 # （自动保留兼容的较新小包，并拒绝旧安装器绕过防降级规则；绝不改写已签名的 /Applications/MyNet.app）。
 V2_ROOT="/Library/Application Support/MyNet"
 SERVICE_PREFIX="$PREFIX"
+UPDATER_EXEC="$PREFIX/bin/mynet-updater"
+UPDATER_TMP=""
+if [ ! -x "$UPDATER_EXEC" ] && [ -f "$PREFIX/share/v2-packages/mynet-updater.tgz" ]; then
+  UPDATER_TMP=$(mktemp -d "${TMPDIR:-/tmp}/mynet-updater-boot.XXXXXX")
+  tar -xzf "$PREFIX/share/v2-packages/mynet-updater.tgz" -C "$UPDATER_TMP" --strip-components=1 bin/mynet-updater
+  chmod 0755 "$UPDATER_TMP/mynet-updater"
+  UPDATER_EXEC="$UPDATER_TMP/mynet-updater"
+fi
 if [ "${MYNET_REQUIRE_V2:-0}" = "1" ]; then
-  if [ ! -x "$PREFIX/bin/mynet-updater" ] || [ ! -d "$PREFIX/share/v2-packages" ]; then
+  if [ ! -x "$UPDATER_EXEC" ] || [ ! -d "$PREFIX/share/v2-packages" ]; then
     echo "postinstall: v2 安装器缺少 mynet-updater 或 share/v2-packages，拒绝静默平铺安装" >&2
+    [ -z "$UPDATER_TMP" ] || rm -rf "$UPDATER_TMP"
     exit 1
   fi
 fi
-if [ -x "$PREFIX/bin/mynet-updater" ] && [ -d "$PREFIX/share/v2-packages" ]; then
+if [ -x "$UPDATER_EXEC" ] && [ -d "$PREFIX/share/v2-packages" ]; then
   EDITION="mynet-lite"
   [ "${MYNET_DESKTOP_PKG:-0}" = "1" ] && EDITION="mynet"
-  if ! MYNET_HOME="$MYNET_HOME" "$PREFIX/bin/mynet-updater" native-apply \
+  if ! MYNET_HOME="$MYNET_HOME" "$UPDATER_EXEC" native-apply \
       --from-dir "$PREFIX/share/v2-packages" \
       --root "$V2_ROOT" \
       --edition "$EDITION" \
       --native-version "${MYNET_VERSION:-}"; then
     echo "postinstall: v2 native-apply 失败（可能是旧安装器降级被拒或签名校验失败）" >&2
+    [ -z "$UPDATER_TMP" ] || rm -rf "$UPDATER_TMP"
     exit 1
   fi
+  [ -z "$UPDATER_TMP" ] || rm -rf "$UPDATER_TMP"
   # 统一 /opt/mynet/bin 与 /Library/Application Support/MyNet/bin 入口，
   # 确保 launchd 与 CLI 均解析同一 active 代际指针。
   if [ -f "$V2_ROOT/active" ] && [ -x "$V2_ROOT/bin/mynet" ]; then

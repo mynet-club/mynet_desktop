@@ -175,20 +175,32 @@ Section "核心组件（必选）" SEC_CORE
     !error "REQUIRE_V2=1 时必须定义 V2_PACKAGES_DIR"
   !endif
 !endif
+!ifndef V2_PACKAGES_DIR
 !ifdef UPDATER_EXE
   SetOutPath "$INSTDIR\bin"
   File "/oname=mynet-updater.exe" "${UPDATER_EXE}"
 !endif
+!endif
 !ifdef V2_PACKAGES_DIR
   SetOutPath "$INSTDIR\share\v2-packages"
   File /r "${V2_PACKAGES_DIR}\*.*"
+  ; 无重复二进制：从签名 v2 小包就地解出 mynet-updater.exe 引导 native-apply，用完即删
+  RMDir /r "$PLUGINSDIR\mynet-upd"
+  CreateDirectory "$PLUGINSDIR\mynet-upd"
+  nsExec::ExecToLog 'powershell -NoProfile -Command "Expand-Archive -Force -Path \"$INSTDIR\share\v2-packages\mynet-updater.zip\" -DestinationPath \"$PLUGINSDIR\mynet-upd\""'
+  Pop $0
+  StrCmp $0 "0" +4
+    SetErrorLevel 2
+    MessageBox MB_ICONSTOP "解压 mynet-updater 引导包失败（退出码 $0）。" /SD IDOK
+    Abort
   ; 调用独立 mynet-updater native-apply 激活受保护代际（保留兼容较新小包，拒绝非法降级）
   !ifdef DESKTOP_EXE
-    nsExec::ExecToLog '"$INSTDIR\bin\mynet-updater.exe" native-apply --from-dir "$INSTDIR\share\v2-packages" --root "$APPDATA\MyNet" --edition mynet --native-version "${VERSION}"'
+    nsExec::ExecToLog '"$PLUGINSDIR\mynet-upd\bin\mynet-updater.exe" native-apply --from-dir "$INSTDIR\share\v2-packages" --root "$APPDATA\MyNet" --edition mynet --native-version "${VERSION}"'
   !else
-    nsExec::ExecToLog '"$INSTDIR\bin\mynet-updater.exe" native-apply --from-dir "$INSTDIR\share\v2-packages" --root "$APPDATA\MyNet" --edition mynet-lite --native-version "${VERSION}"'
+    nsExec::ExecToLog '"$PLUGINSDIR\mynet-upd\bin\mynet-updater.exe" native-apply --from-dir "$INSTDIR\share\v2-packages" --root "$APPDATA\MyNet" --edition mynet-lite --native-version "${VERSION}"'
   !endif
   Pop $0
+  RMDir /r "$PLUGINSDIR\mynet-upd"
   StrCmp $0 "0" +4
     SetErrorLevel 2
     MessageBox MB_ICONSTOP "MyNet v2 组件校验或防降级检查失败（退出码 $0），请检查服务状态。" /SD IDOK
