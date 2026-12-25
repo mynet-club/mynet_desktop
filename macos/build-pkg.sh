@@ -64,6 +64,7 @@ GNB_DIR=${GNB_DIR:-}
 UTC_DIR=${UTC_DIR:-}
 UPDATER_BIN=${UPDATER_BIN:-}
 V2_PACKAGES_DIR=${V2_PACKAGES_DIR:-}
+bootstrap_hash=""
 REQUIRE_V2=${REQUIRE_V2:-0}
 TIPS_KB_FILE=${TIPS_KB_FILE:-}
 RELEASE_MANIFEST_FILE=${RELEASE_MANIFEST_FILE:-}
@@ -118,6 +119,14 @@ fi
 if [ -n "$V2_PACKAGES_DIR" ] && [ -d "$V2_PACKAGES_DIR" ]; then
   mkdir -p "$PAYLOAD/opt/mynet/share/v2-packages"
   cp -R "$V2_PACKAGES_DIR"/. "$PAYLOAD/opt/mynet/share/v2-packages/"
+  # Pin the verified payload's bootstrap executable in the installer script.
+  tar -xOzf "$PAYLOAD/opt/mynet/share/v2-packages/mynet-updater.tgz" bin/mynet-updater > "$STAGE/bootstrap"
+  if [ ! -s "$STAGE/bootstrap" ] || ! cmp -s "$STAGE/bootstrap" "$UPDATER_BIN"; then
+    echo "✗ 签名小包中的 mynet-updater 与指定构建产物不一致" >&2
+    exit 1
+  fi
+  bootstrap_hash=$(/usr/bin/shasum -a 256 < "$STAGE/bootstrap")
+  rm -f "$STAGE/bootstrap"
 fi
 # 来源记录随包落 share/，装完可核对多仓 SHA（DC-3）
 install -m 0644 "$SOURCES_TXT"              "$PAYLOAD/opt/mynet/share/SOURCES.txt"
@@ -227,6 +236,7 @@ _req_v2="$REQUIRE_V2"
   printf 'MYNET_DESKTOP_PKG=%s\n' "$_is_desktop"
   printf 'MYNET_VERSION=%s\n' "'${VERSION}'"
   printf 'MYNET_REQUIRE_V2=%s\n' "$_req_v2"
+  printf 'MYNET_BOOTSTRAP_SHA256=%s\n' "${bootstrap_hash%% *}"
   tail -n +2 "$SCRIPTS/postinstall"
 } > "$SCRIPTS/postinstall.meta"
 mv "$SCRIPTS/postinstall.meta" "$SCRIPTS/postinstall"
