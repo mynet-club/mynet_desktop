@@ -110,15 +110,19 @@ Section "核心组件（必选）" SEC_CORE
   RMDir  "$INSTDIR\driver"
 
   SetOutPath "$INSTDIR\bin"
+!ifndef V2_PACKAGES_DIR
   File "${SRCDIR}\mynet.exe"
   File "${SRCDIR}\mynetd.exe"
-  ; D4-E 标准位：gnb 四件套与 wintun.dll 统一落 $INSTDIR\bin（同目录满足 wintun.dll 加载）
+!endif
+  ; D4-E 标准位：wintun.dll 统一落 $INSTDIR\bin（同目录满足 wintun.dll 加载）
   File "${WINTUN_DLL}"
+!ifndef V2_PACKAGES_DIR
 !ifdef GNB_DIR
   File "${GNB_DIR}\gnb.exe"
   File /nonfatal "${GNB_DIR}\gnb_ctl.exe"
   File /nonfatal "${GNB_DIR}\gnb_crypto.exe"
   File /nonfatal "${GNB_DIR}\gnb_es.exe"
+!endif
 !endif
 !ifdef UTC_DIR
   File "${UTC_DIR}\utcd.exe"

@@ -108,8 +108,10 @@ mkdir -p \
   "$PAYLOAD/opt/mynet/share" \
   "$PAYLOAD/Applications"
 
-install -m 0755 "$AGENT_DIST/mynet"         "$PAYLOAD/opt/mynet/bin/"
-install -m 0755 "$AGENT_DIST/mynetd"        "$PAYLOAD/opt/mynet/bin/"
+if [ -z "$V2_PACKAGES_DIR" ]; then
+  install -m 0755 "$AGENT_DIST/mynet"         "$PAYLOAD/opt/mynet/bin/"
+  install -m 0755 "$AGENT_DIST/mynetd"        "$PAYLOAD/opt/mynet/bin/"
+fi
 if [ -n "$UPDATER_BIN" ] && [ -f "$UPDATER_BIN" ]; then
   install -m 0755 "$UPDATER_BIN"            "$PAYLOAD/opt/mynet/bin/mynet-updater"
 fi
@@ -131,7 +133,7 @@ fi
 if [ -f "$AGENT_DIST/mynet_gateway" ]; then
   install -m 0755 "$AGENT_DIST/mynet_gateway" "$PAYLOAD/opt/mynet/bin/"
 fi
-if [ -n "$GNB_DIR" ]; then
+if [ -z "$V2_PACKAGES_DIR" ] && [ -n "$GNB_DIR" ]; then
   for gb in gnb gnb_ctl gnb_crypto gnb_es; do
     if [ -f "$GNB_DIR/$gb" ]; then
       install -m 0755 "$GNB_DIR/$gb" "$PAYLOAD/opt/mynet/bin/$gb"
