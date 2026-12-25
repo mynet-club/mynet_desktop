@@ -407,13 +407,13 @@ impl AccelMenuSnapshot {
         domains: usize,
         exit_probe: &ExitProbeBrief,
     ) -> Self {
-        let (title, action, dns) = if state == "dns_overridden" {
+        let (title, action, dns) = if wanted && state == "dns_overridden" {
             (
                 "加速：已中断".to_string(),
-                "重新开启加速".to_string(),
+                "关闭加速".to_string(),
                 "DNS：已被外部更改".to_string(),
             )
-        } else if active {
+        } else if wanted && active {
             (
                 "加速：运行中".to_string(),
                 "关闭加速".to_string(),
@@ -426,7 +426,7 @@ impl AccelMenuSnapshot {
                 "failed" => ("加速：启动异常", "DNS：未运行，请重试或查看诊断"),
                 _ => ("加速：已暂停", "DNS：等待隧道连接"),
             };
-            (t.to_string(), "启动加速".to_string(), d.to_string())
+            (t.to_string(), "关闭加速".to_string(), d.to_string())
         } else {
             (
                 "加速：未开启".to_string(),
@@ -981,11 +981,11 @@ impl LocalApiClient {
         env.data.ok_or_else(|| "加速状态不可用".to_string())
     }
 
-    /// 切换网络加速状态（严格对齐 mynet_tray/tray.go toggleAccel）：
+    /// 切换网络加速状态（开关跟随配置，运行状态仅用于展示）：
     /// GET status -> 若需开启先 POST install -> PUT acceleration（同时传 enabled + dns_enabled）-> POST apply。
     pub fn toggle_acceleration(&self) -> Result<bool, String> {
         let data = self.fetch_acceleration_data()?;
-        let want_start = !data.config.enabled || !data.runtime.active;
+        let want_start = !data.config.enabled;
 
         if want_start {
             self.post_json_checked(ACCEL_INSTALL_PATH, &serde_json::json!({}))?;
@@ -1481,12 +1481,12 @@ mod tests {
 
         let overridden = AccelMenuSnapshot::from_status(true, "dns_overridden", false, 0, &ExitProbeBrief::default());
         assert_eq!(overridden.title, "加速：已中断");
-        assert_eq!(overridden.action, "重新开启加速");
+        assert_eq!(overridden.action, "关闭加速");
         assert_eq!(overridden.node, "加速节点：未监测");
 
         let paused = AccelMenuSnapshot::from_status(true, "waiting_node", false, 0, &ExitProbeBrief { monitoring: true, reachable: false, rtt_ms: 0.0 });
         assert_eq!(paused.title, "加速：已暂停");
-        assert_eq!(paused.action, "启动加速");
+        assert_eq!(paused.action, "关闭加速");
         assert_eq!(paused.dns, "DNS：等待加速节点可达");
         assert_eq!(paused.node, "加速节点：不可达");
 
