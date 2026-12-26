@@ -28,6 +28,11 @@ sign_one_macho() {
 
 cmd_darwin_bin() {
   _target=$1
+  # Standalone signing after bundle signing invalidates the resource seal.
+  _resolved=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$_target")
+  case "$_target/|$_resolved/" in
+    *.[aA][pP][pP]/*) echo "拒绝单独签名 App 包内文件，请签整个 .app" >&2; return 1 ;;
+  esac
   if [ -z "$RCODESIGN_BIN" ]; then
     echo "  ℹ 未找到 rcodesign，跳过 macOS 二进制签名"
     return 0
