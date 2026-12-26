@@ -86,7 +86,7 @@ def resolve_component_versions(ws: Path, bundle_ver: str) -> dict:
     if not m:
         sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
     updater_ver = os.environ.get("UPDATER_VERSION", "").lstrip("v") or m.group(1)
-    gnb_base = (ws / "mynet_gnb/version").read_text(encoding="utf-8").strip()
+    gnb_base = (Path(os.environ.get("MYNET_GNB_ROOT") or ws / "mynet_gnb") / "version").read_text(encoding="utf-8").strip()
     gnb_ver = os.environ.get("GNB_VERSION", "").lstrip("v") or gnb_base
     utc_base = (ws / "mynet_utc/VERSION").read_text(encoding="utf-8").strip()
     prerelease = "-" + bundle_ver.split("-", 1)[1] if "-" in bundle_ver else ""
@@ -159,6 +159,8 @@ for t, pkgs in targets:
     for pkg in pkgs:
         pmeta = matrix["packages"][pkg]
         repo = workspace / pmeta["repo"]
+        if pkg == "gnb" and os.environ.get("MYNET_GNB_ROOT"):
+            repo = Path(os.environ["MYNET_GNB_ROOT"]).resolve()
         if not repo.is_dir():
             sys.exit(f"✗ 缺少源码仓库: {repo}")
         pout = out_dir / f"{t['os']}_{t['arch']}" / pkg

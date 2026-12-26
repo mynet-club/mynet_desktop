@@ -163,7 +163,7 @@ prerelease = "-" + version.split("-", 1)[1] if "-" in version else ""
 component_versions = {
     "mynet-agent": version,
     "mynet-updater": os.environ.get("UPDATER_VERSION", "").lstrip("v") or m_upd.group(1),
-    "gnb": os.environ.get("GNB_VERSION", "").lstrip("v") or (workspace / "mynet_gnb/version").read_text(encoding="utf-8").strip(),
+    "gnb": os.environ.get("GNB_VERSION", "").lstrip("v") or (Path(os.environ.get("MYNET_GNB_ROOT") or workspace / "mynet_gnb") / "version").read_text(encoding="utf-8").strip(),
     "utc-client": os.environ.get("UTC_VERSION", "").lstrip("v") or (utc_base + prerelease),
 }
 
@@ -182,7 +182,7 @@ if plan_only:
 out_dir = Path(os.environ["OUT_DIR"]).resolve()
 key_file = Path(os.environ["KEY_FILE"]).resolve()
 agent_repo = workspace / "mynet_agent"
-gnb_repo = workspace / "mynet_gnb"
+gnb_repo = Path(os.environ.get("MYNET_GNB_ROOT") or workspace / "mynet_gnb").resolve()
 utc_repo = workspace / "mynet_utc"
 openwrt_repo = workspace / "mynet_openwrt"
 for r in (agent_repo, gnb_repo, utc_repo, openwrt_repo):
