@@ -24,7 +24,8 @@ pub const UPGRADE_CONFIG_PATH: &str = "/api/v1/upgrade/config";
 pub const UPGRADE_CLIENT_HELLO_PATH: &str = "/api/v1/upgrade/client-hello";
 
 pub const PANEL_PATH: &str = "/gui/lite";
-pub const PRO_PANEL_PATH: &str = "/gui/";
+pub const PRO_PANEL_PATH: &str = "/gui/local/home";
+const MODE_PATH: &str = "/api/v1/ui/mode";
 pub const CLOUD_NODES_PATH: &str = "/gui/cloud/nodes";
 pub const DIAG_PATH: &str = "/gui/diagnostics";
 pub const ACCEL_PATH: &str = "/gui/acceleration";
@@ -33,6 +34,8 @@ pub const ACCEL_PATH: &str = "/gui/acceleration";
 pub const MAX_STATUS_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_CMD_BODY_BYTES: usize = 1024 * 1024;
 
+const ACCEL_UNAVAILABLE: &str = "无法校验云端 AI 加速权限";
+const EXECUTOR_TIMEOUT: Duration = Duration::from_secs(12);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const CMD_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -379,9 +382,45 @@ impl ExitProbeBrief {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccelDevice {
+    pub id: String,
+    pub label: String,
+    pub selectable: bool,
+}
+
+fn accel_devices(body: &serde_json::Value) -> Result<Vec<AccelDevice>, String> {
+    if body["success"] != true || body["data"]["capability"]["effective_enabled"] != true {
+        return Err("当前网络区未开启 AI 加速".into());
+    }
+    let mut devices = Vec::new();
+    if let Some(rows) = body["data"]["devices"].as_array() {
+        for row in rows {
+            let Some(id) = row["node_id"].as_str() else { continue };
+            if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let name = safe_text(row["node_name"].as_str().unwrap_or_default(), 36);
+            let bound = row["bound"] != false;
+            let selectable = bound && row["selectable"] == true;
+            let suffix = if !bound { "（未绑定）" } else if !selectable { "（不可选）" } else { "" };
+            let label = if name.is_empty() { id } else { &name };
+            devices.push(AccelDevice {
+                id: id.into(),
+                label: format!("{label}{suffix}"),
+                selectable,
+            });
+        }
+    }
+    Ok(devices)
+}
+
 /// 托盘加速子菜单的展示快照（对齐 mynet_tray/tray.go accelMenuTextStructured）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccelMenuSnapshot {
+    pub devices: Vec<AccelDevice>,
+    pub retry: bool,
+    pub active_id: String,
     pub available: bool,
     pub title: String,
     pub action: String,
@@ -392,6 +431,9 @@ pub struct AccelMenuSnapshot {
 impl AccelMenuSnapshot {
     pub fn unknown() -> Self {
         Self {
+            devices: Vec::new(),
+            retry: true,
+            active_id: String::new(),
             available: false,
             title: "加速：状态未知".to_string(),
             action: "加速状态不可用".to_string(),
@@ -407,13 +449,13 @@ impl AccelMenuSnapshot {
         domains: usize,
         exit_probe: &ExitProbeBrief,
     ) -> Self {
-        let (title, action, dns) = if wanted && state == "dns_overridden" {
+        let (title, action, dns) = if state == "dns_overridden" {
             (
                 "加速：已中断".to_string(),
-                "关闭加速".to_string(),
+                "重新开启加速".to_string(),
                 "DNS：已被外部更改".to_string(),
             )
-        } else if wanted && active {
+        } else if active {
             (
                 "加速：运行中".to_string(),
                 "关闭加速".to_string(),
@@ -421,12 +463,12 @@ impl AccelMenuSnapshot {
             )
         } else if wanted {
             let (t, d) = match state {
-                "waiting_node" => ("加速：已暂停", "DNS：等待加速节点可达"),
+                "waiting_node" => ("加速：已暂停", "DNS：等待加速设备可达"),
                 "waiting_dns" => ("加速：已暂停", "DNS：等待解析可用"),
                 "failed" => ("加速：启动异常", "DNS：未运行，请重试或查看诊断"),
                 _ => ("加速：已暂停", "DNS：等待隧道连接"),
             };
-            (t.to_string(), "关闭加速".to_string(), d.to_string())
+            (t.to_string(), "启动加速".to_string(), d.to_string())
         } else {
             (
                 "加速：未开启".to_string(),
@@ -436,6 +478,9 @@ impl AccelMenuSnapshot {
         };
 
         Self {
+            devices: Vec::new(),
+            retry: false,
+            active_id: String::new(),
             available: true,
             title,
             action,
@@ -550,6 +595,10 @@ struct AccelStatusEnvelope {
 
 #[derive(Deserialize)]
 struct AccelStatusData {
+    #[serde(default)]
+    cloud_logged_in: bool,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    active_exit_node_id: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     config: AccelConfig,
     #[serde(default, deserialize_with = "deserialize_null_default")]
@@ -801,6 +850,31 @@ impl LocalApiClient {
         origin_url(&self.base)
     }
 
+    pub fn expert_mode(&self) -> Option<bool> {
+        let response = self
+            .probe_client
+            .get(self.route_url(MODE_PATH))
+            .header(ORIGIN, self.origin())
+            .send()
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let body: serde_json::Value = serde_json::from_reader(response.take(4096)).ok()?;
+        if body["success"] != true {
+            return None;
+        }
+        match body["data"]["mode"].as_str()? {
+            "expert" => Some(true),
+            "lite" => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn set_expert_mode(&self, expert: bool) -> Result<(), String> {
+        let mode = if expert { "expert" } else { "lite" };
+        self.put_json_checked(MODE_PATH, &serde_json::json!({"mode":mode,"source":"tray"}))
+    }
+
     pub fn gui_url(&self) -> String {
         route_url(&self.base, PANEL_PATH)
     }
@@ -815,6 +889,7 @@ impl LocalApiClient {
         let resp = match self
             .probe_client
             .get(&url)
+            .timeout(EXECUTOR_TIMEOUT)
             .header(ORIGIN, self.origin())
             .send()
         {
@@ -931,7 +1006,11 @@ impl LocalApiClient {
             kind: kind.to_string(),
             summary: summary.to_string(),
             api_base: self.base.clone(),
-            gui_url: self.gui_url(),
+            gui_url: if ready && self.expert_mode() == Some(true) {
+                self.route_url(PRO_PANEL_PATH)
+            } else {
+                self.gui_url()
+            },
             node_state: None,
             process_up: None,
             overlay_ip: None,
@@ -941,13 +1020,41 @@ impl LocalApiClient {
     /// GET /api/v1/acceleration/status，返回托盘加速子菜单快照。
     pub fn probe_acceleration_status(&self) -> AccelMenuSnapshot {
         match self.fetch_acceleration_data() {
-            Ok(data) => AccelMenuSnapshot::from_status(
-                data.config.enabled,
-                &data.runtime.state,
-                data.runtime.active,
-                data.runtime.domains,
-                &data.runtime.exit_probe,
-            ),
+            Ok(data) => {
+                let mut snap = AccelMenuSnapshot::from_status(
+                    data.config.enabled,
+                    &data.runtime.state,
+                    data.runtime.active,
+                    data.runtime.domains,
+                    &data.runtime.exit_probe,
+                );
+                match self.fetch_accel_devices(data.cloud_logged_in) {
+                    Ok(devices) => snap.devices = devices,
+                    Err(reason) => {
+                        snap.retry = data.cloud_logged_in && reason == ACCEL_UNAVAILABLE;
+                        // Closing an active hook must still work offline.
+                        if !data.runtime.active {
+                            snap.available = false;
+                            snap.action = reason;
+                        }
+                    }
+                }
+                if data.config.enabled && data.runtime.active {
+                    if data.runtime.exit_probe.monitoring && !data.runtime.exit_probe.reachable {
+                        snap.title = "加速：暂无可达出口".into();
+                    } else if !data.active_exit_node_id.is_empty() {
+                        snap.active_id = data.active_exit_node_id;
+                        let name = snap.devices.iter().find(|d| d.id == snap.active_id)
+                            .map(|d| d.label.as_str()).unwrap_or(&snap.active_id);
+                        snap.node = format!(
+                            "加速设备：{} · {}",
+                            name,
+                            data.runtime.exit_probe.menu_text()
+                        );
+                    }
+                }
+                snap
+            }
             Err(_) => AccelMenuSnapshot::unknown(),
         }
     }
@@ -957,6 +1064,7 @@ impl LocalApiClient {
         let resp = self
             .probe_client
             .get(&url)
+            .timeout(EXECUTOR_TIMEOUT)
             .header(ORIGIN, self.origin())
             .send()
             .map_err(|_| "加速状态不可用".to_string())?;
@@ -981,13 +1089,37 @@ impl LocalApiClient {
         env.data.ok_or_else(|| "加速状态不可用".to_string())
     }
 
-    /// 切换网络加速状态（开关跟随配置，运行状态仅用于展示）：
-    /// GET status -> 若需开启先 POST install -> PUT acceleration（同时传 enabled + dns_enabled）-> POST apply。
+    fn fetch_accel_devices(&self, logged_in: bool) -> Result<Vec<AccelDevice>, String> {
+        if !logged_in {
+            return Err("请先登录云端账号".into());
+        }
+        let unavailable = ACCEL_UNAVAILABLE;
+        let response = self
+            .probe_client
+            .get(self.route_url("/api/v1/acceleration/devices"))
+            .timeout(Duration::from_secs(8))
+            .header(ORIGIN, self.origin())
+            .send()
+            .and_then(|r| r.error_for_status())
+            .map_err(|_| unavailable)?;
+        let body: serde_json::Value =
+            serde_json::from_reader(response.take(MAX_CMD_BODY_BYTES as u64))
+                .map_err(|_| unavailable)?;
+        accel_devices(&body)
+    }
+
+    pub fn select_accel_device(&self, id: &str) -> Result<(), String> {
+        // mynetd revalidates the session, capability and binding at mutation time.
+        self.post_json_checked("/api/v1/acceleration/device", &serde_json::json!({"node_id":id}))
+    }
+
+    /// A paused hook needs a retry. Closing an active hook must work offline.
     pub fn toggle_acceleration(&self) -> Result<bool, String> {
         let data = self.fetch_acceleration_data()?;
-        let want_start = !data.config.enabled;
+        let want_start = !data.config.enabled || !data.runtime.active;
 
         if want_start {
+            self.fetch_accel_devices(data.cloud_logged_in)?;
             self.post_json_checked(ACCEL_INSTALL_PATH, &serde_json::json!({}))?;
         }
 
@@ -1297,7 +1429,46 @@ mod tests {
     }
 
     #[test]
-    fn cold_start_only_checks_daemon_identity() {
+    fn desktop_restores_and_writes_shared_mode() {
+        let (addr, captured) = spawn_test_server_seq(vec![
+            ("200 OK", r#"{"success":true,"data":{"daemon":"mynetd"}}"#),
+            ("200 OK", r#"{"success":true,"data":{"mode":"expert"}}"#),
+            ("200 OK", r#"{"success":true,"data":{"mode":"lite"}}"#),
+        ]);
+        let api = LocalApiClient::new(&addr);
+        assert_eq!(
+            api.probe_payload().gui_url,
+            format!("http://{addr}/gui/local/home")
+        );
+        api.set_expert_mode(false).unwrap();
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs[1].request_line, "GET /api/v1/ui/mode HTTP/1.1");
+        assert_eq!(reqs[2].request_line, "PUT /api/v1/ui/mode HTTP/1.1");
+        let body: serde_json::Value = serde_json::from_str(&reqs[2].body).unwrap();
+        assert_eq!(body, serde_json::json!({"mode":"lite","source":"tray"}));
+    }
+
+    #[test]
+    fn disabled_capability_or_missing_login_blocks_start() {
+        let (addr, calls) = spawn_test_server_seq(vec![
+            ("200 OK", r#"{"success":true,"data":{}}"#),
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"cloud_logged_in":true}}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"capability":{"effective_enabled":false}}}"#,
+            ),
+        ]);
+        let api = LocalApiClient::new(addr);
+        assert!(api.toggle_acceleration().is_err());
+        assert!(api.toggle_acceleration().is_err());
+        assert_eq!(calls.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn cold_start_falls_back_if_mode_api_missing() {
         for (body, expected) in [
             (r#"{"success":true,"data":{"daemon":"mynetd"}}"#, true),
             (r#"{"success":true,"data":{"daemon":"other"}}"#, false),
@@ -1479,20 +1650,56 @@ mod tests {
         assert_eq!(active.dns, "DNS：加速 42 个域名");
         assert_eq!(active.node, "加速节点：可达 28ms");
 
-        let overridden = AccelMenuSnapshot::from_status(true, "dns_overridden", false, 0, &ExitProbeBrief::default());
+        let overridden = AccelMenuSnapshot::from_status(
+            true,
+            "dns_overridden",
+            false,
+            0,
+            &ExitProbeBrief::default(),
+        );
         assert_eq!(overridden.title, "加速：已中断");
-        assert_eq!(overridden.action, "关闭加速");
+        assert_eq!(overridden.action, "重新开启加速");
         assert_eq!(overridden.node, "加速节点：未监测");
 
-        let paused = AccelMenuSnapshot::from_status(true, "waiting_node", false, 0, &ExitProbeBrief { monitoring: true, reachable: false, rtt_ms: 0.0 });
+        let paused = AccelMenuSnapshot::from_status(
+            true,
+            "waiting_node",
+            false,
+            0,
+            &ExitProbeBrief {
+                monitoring: true,
+                reachable: false,
+                rtt_ms: 0.0,
+            },
+        );
         assert_eq!(paused.title, "加速：已暂停");
-        assert_eq!(paused.action, "关闭加速");
-        assert_eq!(paused.dns, "DNS：等待加速节点可达");
+        assert_eq!(paused.action, "启动加速");
+        assert_eq!(paused.dns, "DNS：等待加速设备可达");
         assert_eq!(paused.node, "加速节点：不可达");
 
-        let off = AccelMenuSnapshot::from_status(false, "stopped", false, 0, &ExitProbeBrief::default());
+        let off =
+            AccelMenuSnapshot::from_status(false, "stopped", false, 0, &ExitProbeBrief::default());
         assert_eq!(off.title, "加速：未开启");
         assert_eq!(off.action, "开启加速");
+    }
+
+    #[test]
+    fn tray_device_list_and_preference_use_authoritative_ids() {
+        let (addr, calls) = spawn_test_server_seq(vec![
+            ("200 OK", r#"{"success":true,"data":{"cloud_logged_in":true,"config":{"enabled":true},"runtime":{"active":true},"active_exit_node_id":"101"}}"#),
+            ("200 OK", r#"{"success":true,"data":{"capability":{"effective_enabled":true},"devices":[{"node_id":"101","node_name":"Office","selectable":true},{"node_id":"102","bound":false,"selectable":true},{"node_id":"103","selectable":true},{"node_id":"bad","selectable":true}]}}"#),
+            ("200 OK", r#"{"success":true}"#),
+        ]);
+        let api = LocalApiClient::new(&addr);
+        let snap = api.probe_acceleration_status();
+        assert_eq!(snap.devices.len(), 3);
+        assert_eq!(snap.active_id, "101");
+        assert!(snap.node.contains("Office"));
+        assert!(!snap.devices[1].selectable);
+        api.select_accel_device(&snap.devices[2].id).unwrap();
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[2].request_line, "POST /api/v1/acceleration/device HTTP/1.1");
+        assert_eq!(calls[2].body, r#"{"node_id":"103"}"#);
     }
 
     #[test]
@@ -1500,7 +1707,11 @@ mod tests {
         let (addr, captured) = spawn_test_server_seq(vec![
             (
                 "200 OK",
-                r#"{"success":true,"data":{"config":{"enabled":false,"dns_sources":["default"],"custom_dns":[],"custom_domains":["*.example.com"]},"runtime":{"state":"stopped","active":false,"domains":0}}}"#,
+                r#"{"success":true,"data":{"cloud_logged_in":true,"config":{"enabled":false,"dns_sources":["default"],"custom_dns":[],"custom_domains":["*.example.com"]},"runtime":{"state":"stopped","active":false,"domains":0}}}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"capability":{"effective_enabled":true}}}"#,
             ),
             ("200 OK", r#"{"success":true}"#),
             ("200 OK", r#"{"success":true}"#),
@@ -1511,17 +1722,30 @@ mod tests {
         assert!(enabled);
 
         let reqs = captured.lock().unwrap();
-        assert_eq!(reqs.len(), 4);
-        assert_eq!(reqs[0].request_line, "GET /api/v1/acceleration/status HTTP/1.1");
-        assert_eq!(reqs[1].request_line, "POST /api/v1/acceleration/install HTTP/1.1");
-        assert_eq!(reqs[2].request_line, "PUT /api/v1/acceleration HTTP/1.1");
-        assert_eq!(reqs[3].request_line, "POST /api/v1/acceleration/apply HTTP/1.1");
+        assert_eq!(reqs.len(), 5);
+        assert_eq!(
+            reqs[0].request_line,
+            "GET /api/v1/acceleration/status HTTP/1.1"
+        );
+        assert_eq!(
+            reqs[1].request_line,
+            "GET /api/v1/acceleration/devices HTTP/1.1"
+        );
+        assert_eq!(
+            reqs[2].request_line,
+            "POST /api/v1/acceleration/install HTTP/1.1"
+        );
+        assert_eq!(reqs[3].request_line, "PUT /api/v1/acceleration HTTP/1.1");
+        assert_eq!(
+            reqs[4].request_line,
+            "POST /api/v1/acceleration/apply HTTP/1.1"
+        );
 
         let expected_origin = format!("http://{addr}");
         for req in reqs.iter() {
             assert_eq!(req.origin.as_deref(), Some(expected_origin.as_str()));
         }
-        let put_json: serde_json::Value = serde_json::from_str(&reqs[2].body).unwrap();
+        let put_json: serde_json::Value = serde_json::from_str(&reqs[3].body).unwrap();
         assert_eq!(put_json["enabled"], serde_json::json!(true));
         assert_eq!(put_json["dns_enabled"], serde_json::json!(true));
         assert_eq!(

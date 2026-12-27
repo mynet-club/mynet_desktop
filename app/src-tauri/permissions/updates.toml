@@ -7,3 +7,8 @@ commands.allow = ["get_desktop_update_status", "check_desktop_update", "install_
 identifier = "local-launcher"
 description = "Commands for the bundled service launcher."
 commands.allow = ["probe_local_api", "start_local_service", "open_in_browser", "get_upgrade_status", "trigger_service_upgrade_check", "set_upgrade_config"]
+
+[[permission]]
+identifier = "tray-mode"
+description = "Request a tray refresh from the local mode API without accepting a mode from the webview."
+commands.allow = ["ui_mode_changed"]

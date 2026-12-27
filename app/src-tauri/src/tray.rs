@@ -4,18 +4,20 @@ use crate::local_api::{
     AccelMenuSnapshot, LocalApiClient, ProbeOutcome, TunnelOp, ACCEL_PATH, CLOUD_NODES_PATH,
     DIAG_PATH, PANEL_PATH, PRO_PANEL_PATH,
 };
+use crate::runtime_events::{self, Kind};
 use crate::updater;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{App, AppHandle, Manager, Runtime};
+use tauri::{App, AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use url::Url;
 
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
 const DISCONNECT_FALLBACK_THRESHOLD: u8 = 2;
 
 const ID_STATUS: &str = "tray_status";
@@ -29,6 +31,7 @@ const ID_ACCEL_STATUS: &str = "tray_accel_status";
 const ID_ACCEL_NODE: &str = "tray_accel_node";
 const ID_ACCEL_DNS: &str = "tray_accel_dns";
 const ID_ACCEL_TOGGLE: &str = "tray_accel_toggle";
+const ACCEL_DEVICE_PREFIX: &str = "tray_accel_device_";
 const ID_ACCEL_MANAGE: &str = "tray_accel_manage";
 const ID_PANEL: &str = "tray_panel";
 const ID_PRO_PANEL: &str = "tray_pro_panel";
@@ -41,7 +44,17 @@ const ID_QUIT: &str = "tray_quit";
 
 const AUTOSTART_UNKNOWN_TITLE: &str = "登录时启动（状态未知）";
 
+pub struct ModeRefresh(SyncSender<()>);
+
+// Only the trusted local GUI can request this invalidation. Never trust a
+// webview-provided mode, URL or command.
+#[tauri::command]
+pub fn ui_mode_changed(refresh: tauri::State<'_, ModeRefresh>) {
+    let _ = refresh.0.try_send(());
+}
+
 struct TrayState {
+    expert: Option<bool>,
     busy: bool,
     pending_op: Option<TunnelOp>,
     next_op: Option<TunnelOp>,
@@ -66,6 +79,7 @@ struct TrayMenuHandles<R: Runtime> {
     accel_node: MenuItem<R>,
     accel_dns: MenuItem<R>,
     accel_toggle: MenuItem<R>,
+    devices: Submenu<R>,
     autostart: MenuItem<R>,
     check_update: MenuItem<R>,
     quit: MenuItem<R>,
@@ -243,6 +257,7 @@ fn apply_accel_to_menu<R: Runtime>(
     let _ = handles.accel_status.set_text(&snap.title);
     let _ = handles.accel_node.set_text(&snap.node);
     let _ = handles.accel_dns.set_text(&snap.dns);
+    let _ = handles.devices.set_enabled(!accel_busy && !snap.devices.is_empty());
     if accel_busy {
         let _ = handles.accel_toggle.set_text("正在更新加速…");
         let _ = handles.accel_toggle.set_enabled(false);
@@ -268,13 +283,14 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     let accel_dns = MenuItem::with_id(app, ID_ACCEL_DNS, "DNS：—", false, None::<&str>)?;
     let accel_toggle =
         MenuItem::with_id(app, ID_ACCEL_TOGGLE, "开启加速", false, None::<&str>)?;
+    let devices = Submenu::new(app, "切换加速设备", false)?;
     let accel_manage =
         MenuItem::with_id(app, ID_ACCEL_MANAGE, "管理加速与域名", true, None::<&str>)?;
     let accel_sep = PredefinedMenuItem::separator(app)?;
     let accel_submenu = Submenu::with_id_and_items(
         app,
         ID_ACCEL_SUBMENU,
-        "网络加速",
+        "AI 加速",
         true,
         &[
             &accel_status,
@@ -282,13 +298,14 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             &accel_dns,
             &accel_sep,
             &accel_toggle,
+            &devices,
             &accel_manage,
         ],
     )?;
 
-    // 所有页面入口均直接在 Tauri App 窗口内响应，不跳外部浏览器；默认主面板为极致版（/gui/lite）。
-    let panel = MenuItem::with_id(app, ID_PANEL, "打开主面板（极致版）", true, None::<&str>)?;
-    let pro_panel = MenuItem::with_id(app, ID_PRO_PANEL, "专业控制台", true, None::<&str>)?;
+    // Mode is restored from mynetd before enabling the switch.
+    let panel = MenuItem::with_id(app, ID_PANEL, "打开极简面板", true, None::<&str>)?;
+    let pro_panel = MenuItem::with_id(app, ID_PRO_PANEL, "专业模式", false, None::<&str>)?;
     let cloud_nodes = MenuItem::with_id(app, ID_CLOUD_NODES, "我的设备", true, None::<&str>)?;
     let diag = MenuItem::with_id(app, ID_DIAG, "查看诊断", true, None::<&str>)?;
     let autostart = MenuItem::with_id(
@@ -343,11 +360,13 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         accel_node,
         accel_dns,
         accel_toggle,
+        devices,
         autostart,
         check_update,
         quit,
     });
     let state = Arc::new(Mutex::new(TrayState {
+        expert: None,
         busy: false,
         pending_op: None,
         next_op: None,
@@ -361,6 +380,14 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
 
     sync_autostart_menu(app.handle(), &handles.autostart);
 
+    let (mode_tx, mode_rx) = sync_channel(1);
+    app.manage(ModeRefresh(mode_tx.clone()));
+    let click_mode = mode_tx.clone();
+    let click_switch = pro_panel.clone();
+    let (node_tx, node_rx) = sync_channel(1);
+    let (accel_tx, accel_rx) = sync_channel(1);
+    let click_node = node_tx.clone();
+    let click_accel = accel_tx.clone();
     let click_api = Arc::clone(&api);
     let click_handles = Arc::clone(&handles);
     let click_state = Arc::clone(&state);
@@ -392,33 +419,31 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                     let _ = click_handles.toggle.set_enabled(false);
 
                     let worker_api = Arc::clone(&click_api);
-                    let worker_handles = Arc::clone(&click_handles);
+                    let wake = click_node.clone();
                     let worker_state = Arc::clone(&click_state);
                     thread::spawn(move || {
                         let _ = daemon::ensure_mynetd_running(&worker_api);
-                        let outcome = worker_api.probe_node_status();
                         {
                             let mut guard = worker_state.lock().unwrap();
                             guard.starting_service = false;
                         }
-                        apply_probe_to_menu(&worker_handles, &worker_state, &outcome);
+                        let _ = wake.try_send(());
                     });
                 } else if let Some(op) = op_opt {
                     let _ = click_handles.toggle.set_text(op.busy_label());
                     let _ = click_handles.toggle.set_enabled(false);
 
                     let worker_api = Arc::clone(&click_api);
-                    let worker_handles = Arc::clone(&click_handles);
+                    let wake = click_node.clone();
                     let worker_state = Arc::clone(&click_state);
                     thread::spawn(move || {
                         let _ = worker_api.run_tunnel_op(op);
-                        let outcome = worker_api.probe_node_status();
                         {
                             let mut guard = worker_state.lock().unwrap();
                             guard.busy = false;
                             guard.pending_op = None;
                         }
-                        apply_probe_to_menu(&worker_handles, &worker_state, &outcome);
+                        let _ = wake.try_send(());
                     });
                 }
             }
@@ -437,16 +462,15 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                     let _ = click_handles.refresh_routes.set_enabled(false);
 
                     let worker_api = Arc::clone(&click_api);
-                    let worker_handles = Arc::clone(&click_handles);
+                    let wake = click_node.clone();
                     let worker_state = Arc::clone(&click_state);
                     thread::spawn(move || {
                         let _ = worker_api.refresh_routes();
-                        let outcome = worker_api.probe_node_status();
                         {
                             let mut guard = worker_state.lock().unwrap();
                             guard.refresh_busy = false;
                         }
-                        apply_probe_to_menu(&worker_handles, &worker_state, &outcome);
+                        let _ = wake.try_send(());
                     });
                 }
             }
@@ -458,7 +482,8 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                     });
                 }
             }
-            ID_ACCEL_TOGGLE => {
+            id if id == ID_ACCEL_TOGGLE || id.starts_with(ACCEL_DEVICE_PREFIX) => {
+                let device = id.strip_prefix(ACCEL_DEVICE_PREFIX).map(str::to_owned);
                 let should_run = {
                     let mut guard = click_state.lock().unwrap();
                     if guard.accel_busy {
@@ -471,18 +496,25 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                 if should_run {
                     let _ = click_handles.accel_toggle.set_text("正在更新加速…");
                     let _ = click_handles.accel_toggle.set_enabled(false);
+                    let _ = click_handles.devices.set_enabled(false);
+                    let label = click_handles.accel_node.clone();
 
                     let worker_api = Arc::clone(&click_api);
-                    let worker_handles = Arc::clone(&click_handles);
+                    let wake = click_accel.clone();
                     let worker_state = Arc::clone(&click_state);
                     thread::spawn(move || {
-                        let _ = worker_api.toggle_acceleration();
-                        let snap = worker_api.probe_acceleration_status();
+                        let result = match device {
+                            Some(id) => worker_api.select_accel_device(&id),
+                            None => worker_api.toggle_acceleration().map(|_| ()),
+                        };
+                        if result.is_err() {
+                            let _ = label.set_text("加速操作失败，请在面板检查");
+                        }
                         {
                             let mut guard = worker_state.lock().unwrap();
                             guard.accel_busy = false;
                         }
-                        apply_accel_to_menu(&worker_handles, &worker_state, &snap);
+                        let _ = wake.try_send(());
                     });
                 }
             }
@@ -491,12 +523,21 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                 navigate_main_window(app_handle, &url);
             }
             ID_PANEL => {
-                let url = click_api.route_url(PANEL_PATH);
+                let expert = click_state.lock().unwrap().expert == Some(true);
+                let url = click_api.route_url(if expert { PRO_PANEL_PATH } else { PANEL_PATH });
                 navigate_main_window(app_handle, &url);
             }
             ID_PRO_PANEL => {
-                let url = click_api.route_url(PRO_PANEL_PATH);
-                navigate_main_window(app_handle, &url);
+                let Some(current) = click_state.lock().unwrap().expert else {
+                    return;
+                };
+                let _ = click_switch.set_enabled(false);
+                let api = click_api.clone();
+                let refresh = click_mode.clone();
+                thread::spawn(move || {
+                    let _ = api.set_expert_mode(!current);
+                    let _ = refresh.try_send(());
+                });
             }
             ID_CLOUD_NODES => {
                 let url = click_api.route_url(CLOUD_NODES_PATH);
@@ -559,21 +600,123 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     // 启动后台静默更新巡检（45s 后首检，每 6h 巡检一次）
     updater::spawn_background_updater(app.handle().clone(), handles.check_update.clone());
 
-    // 每 2 秒后台轮询本机 8096 节点状态与加速状态，并在连续断连时自动回退诊断页。
-    let poll_app = app.handle().clone();
-    thread::spawn(move || loop {
-        let outcome = api.probe_node_status();
-        let should_fallback = apply_probe_to_menu(&handles, &state, &outcome);
-        if should_fallback {
-            fallback_to_diag_if_on_gui(&poll_app, api.base());
+    // Separate coalescing queues keep mode changes responsive even while
+    // node probes or the acceleration executor are slow.
+    let mode_api = api.clone();
+    let mode_state = state.clone();
+    let mode_handles = handles.clone();
+    let mode_app = app.handle().clone();
+    thread::spawn(move || {
+        let mut advanced = true;
+        while mode_rx.recv().is_ok() {
+            let Some(expert) = mode_api.expert_mode() else {
+                let _ = pro_panel.set_enabled(false);
+                continue;
+            };
+            let old = mode_state.lock().unwrap().expert.replace(expert);
+            if old != Some(expert) {
+                let _ = panel.set_text(if expert {
+                    "打开专业面板"
+                } else {
+                    "打开极简面板"
+                });
+                let _ = pro_panel.set_text(if expert {
+                    "极简模式"
+                } else {
+                    "专业模式"
+                });
+                if advanced != expert {
+                    if expert {
+                        let _ = menu.insert(&mode_handles.peers, 1);
+                        let _ = menu.insert(&mode_handles.traffic, 2);
+                        let _ = menu.insert(&mode_handles.refresh_routes, 5);
+                        let _ = menu.insert(&cloud_nodes, 10);
+                        let _ = menu.insert(&diag, 11);
+                        let _ = accel_submenu.insert(&mode_handles.accel_dns, 2);
+                        let _ = accel_submenu.append(&accel_manage);
+                    } else {
+                        let _ = menu.remove(&mode_handles.peers);
+                        let _ = menu.remove(&mode_handles.traffic);
+                        let _ = menu.remove(&mode_handles.refresh_routes);
+                        let _ = menu.remove(&cloud_nodes);
+                        let _ = menu.remove(&diag);
+                        let _ = accel_submenu.remove(&mode_handles.accel_dns);
+                        let _ = accel_submenu.remove(&accel_manage);
+                    }
+                    advanced = expert;
+                }
+                let _ = mode_app.emit_to("main", "mynet:ui-mode-changed", ());
+            }
+            let _ = pro_panel.set_enabled(true);
         }
-        let accel_snap = if matches!(outcome, ProbeOutcome::ServiceDown) {
-            AccelMenuSnapshot::unknown()
-        } else {
-            api.probe_acceleration_status()
+    });
+
+    let node_app = app.handle().clone();
+    let node_api = api.clone();
+    let node_handles = handles.clone();
+    let node_state = state.clone();
+    thread::spawn(move || {
+        while node_rx.recv().is_ok() {
+            let outcome = node_api.probe_node_status();
+            if apply_probe_to_menu(&node_handles, &node_state, &outcome) {
+                fallback_to_diag_if_on_gui(&node_app, node_api.base());
+            }
+        }
+    });
+    let accel_api = api.clone();
+    let accel_app = app.handle().clone();
+    thread::spawn(move || {
+        let mut shown = None;
+        let mut retry = false;
+        loop {
+            // Remain idle on healthy streams. A failed read may otherwise
+            // leave a stale menu indefinitely if the daemon stays unchanged.
+            if retry {
+                if let Err(RecvTimeoutError::Disconnected) = accel_rx.recv_timeout(Duration::from_secs(3)) {
+                    break;
+                }
+            } else if accel_rx.recv().is_err() {
+                break;
+            }
+            let snap = accel_api.probe_acceleration_status();
+            retry = snap.retry;
+            let next = (snap.devices.clone(), snap.active_id.clone());
+            if shown.as_ref() != Some(&next) {
+                let _ = handles.devices.set_enabled(false);
+                while let Ok(Some(_)) = handles.devices.remove_at(0) {}
+                for device in &snap.devices {
+                    let current = device.id == snap.active_id;
+                    let label = if current { format!("✓ {}（生效中）", device.label) } else { device.label.clone() };
+                    if let Ok(item) = MenuItem::with_id(
+                        &accel_app, format!("{ACCEL_DEVICE_PREFIX}{}", device.id),
+                        label, device.selectable, None::<&str>,
+                    ) {
+                        let _ = handles.devices.append(&item);
+                    }
+                }
+                shown = Some(next);
+            }
+            apply_accel_to_menu(&handles, &state, &snap);
+        }
+    });
+    thread::spawn(move || {
+        let notify = |kind| {
+            if matches!(kind, Kind::Snapshot | Kind::Mode) {
+                let _ = mode_tx.try_send(());
+            }
+            if kind != Kind::Mode {
+                let _ = node_tx.try_send(());
+            }
+            if matches!(kind, Kind::Snapshot | Kind::Runtime) {
+                let _ = accel_tx.try_send(());
+            }
         };
-        apply_accel_to_menu(&handles, &state, &accel_snap);
-        thread::sleep(POLL_INTERVAL);
+        while !QUITTING.load(Ordering::Relaxed) {
+            runtime_events::subscribe(&api, notify);
+            // Disconnected or older daemon: recover service state until SSE returns.
+            notify(Kind::Snapshot);
+            thread::sleep(RECONNECT_INTERVAL);
+        }
     });
 
     Ok(())

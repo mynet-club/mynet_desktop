@@ -3,6 +3,7 @@ pub mod clipboard;
 pub mod daemon;
 pub mod local_api;
 pub mod navigation;
+mod runtime_events;
 pub mod tray;
 pub mod tray_lock;
 pub mod updater;
@@ -159,6 +160,7 @@ pub fn run() {
         })
         .manage(updater_state)
         .invoke_handler(tauri::generate_handler![
+            tray::ui_mode_changed,
             probe_local_api,
             start_local_service,
             open_in_browser,
