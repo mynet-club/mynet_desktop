@@ -53,7 +53,7 @@ scripts/publish-v2-10020.sh verify "$STAGE"
   "sequence": 2,
   "issued_at": "2026-12-18T08:00:00Z",
   "expires_at": "2026-12-25T08:00:00Z",
-  "packages": ["agent", "gnb", "updater"],
+  "packages": ["agent", "gnb", "updater", "utc-client"],
   "previous_indexes": {"mynet-agent": "previous/mynet-agent.json"},
   "bundle": {
     "edition": "mynet-cli",
@@ -63,6 +63,7 @@ scripts/publish-v2-10020.sh verify "$STAGE"
     "recommended": {
       "mynet-agent": "build-agent",
       "gnb": "build-gnb",
+      "utc-client": "build-utc-client",
       "mynet-updater": "build-updater"
     }
   }
@@ -85,6 +86,12 @@ sh scripts/test-package-release-ctl.sh "$STAGE" "$RELEASE_PUBLIC_KEY_FILE" /path
 ```
 
 测试 CTL 需要已安装 Composer 依赖及 PHP SQLite 和 sodium 扩展。使用临时数据库、临时存储及临时上传令牌。请给测试工具提供用于签署该阶段的测试公钥。
+
+## GNB 内部候选来源
+
+两个 v2 矩阵按 `release-lock.json` 的 `gnb_channels` 选择工作树。Beta 使用 `mynet_gnb_integration`，Stable 使用 `mynet_gnb_stable`，后者仅适用于已批准的 1.7.0.1 内部例外。旧安装器与生产工作流仍读取顶层 `gnb`，该锁独立维护。
+
+`checkout` 固定构建脚本和渠道表所在的提交，`source` 固定渠道表导出的产品源码。编译机使用其他目录时用 `MYNET_GNB_ROOT` 指向与 checkout 一致的 Git 工作树，必须具备 source 对象和校验所需历史。仅预览计划时允许缺少默认工作树，此时会明确提示未校验来源。指定 `--gnb-version` 只能复述渠道版本。
 
 ## 全平台 AMD64 / ARM64 分包矩阵
 

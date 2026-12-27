@@ -84,7 +84,7 @@ fi
 export MATRIX_JSON VERSION UPDATER_VERSION GNB_VERSION UTC_VERSION CHANNEL SERIES_FILTER ARCH_FILTER PRIORITY_FILTER
 export OUT_DIR KEY_FILE SDK_ROOT WORKSPACE_ROOT PKG_RELEASE PLAN_ONLY SKIP_MISSING_SDK
 
-exec python3 - << 'PYEOF'
+exec python3 -B - << 'PYEOF'
 import hashlib
 import json
 import os
@@ -94,6 +94,9 @@ import shutil
 import subprocess
 import sys
 import tarfile
+
+sys.path.insert(0, str(Path(os.environ["MATRIX_JSON"]).parent))
+from gnb_channels import resolve
 
 matrix = json.loads(Path(os.environ["MATRIX_JSON"]).read_text(encoding="utf-8"))
 version = os.environ["VERSION"]
@@ -160,10 +163,11 @@ if not m_upd:
     sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
 utc_base = (workspace / "mynet_utc/VERSION").read_text(encoding="utf-8").strip()
 prerelease = "-" + version.split("-", 1)[1] if "-" in version else ""
+gnb_repo, gnb_ver, gnb_source = resolve(workspace, channel, os.environ["GNB_VERSION"], plan_only)
 component_versions = {
     "mynet-agent": version,
     "mynet-updater": os.environ.get("UPDATER_VERSION", "").lstrip("v") or m_upd.group(1),
-    "gnb": os.environ.get("GNB_VERSION", "").lstrip("v") or (Path(os.environ.get("MYNET_GNB_ROOT") or workspace / "mynet_gnb") / "version").read_text(encoding="utf-8").strip(),
+    "gnb": gnb_ver,
     "utc-client": os.environ.get("UTC_VERSION", "").lstrip("v") or (utc_base + prerelease),
 }
 
@@ -182,7 +186,6 @@ if plan_only:
 out_dir = Path(os.environ["OUT_DIR"]).resolve()
 key_file = Path(os.environ["KEY_FILE"]).resolve()
 agent_repo = workspace / "mynet_agent"
-gnb_repo = Path(os.environ.get("MYNET_GNB_ROOT") or workspace / "mynet_gnb").resolve()
 utc_repo = workspace / "mynet_utc"
 openwrt_repo = workspace / "mynet_openwrt"
 for r in (agent_repo, gnb_repo, utc_repo, openwrt_repo):
@@ -234,6 +237,7 @@ for c in cells:
             "PACKAGE_SDK_SERIES": c["series"],
             "PACKAGE_ABI": "",
             "PACKAGE_CHANNEL": channel,
+            "GNB_BASELINE": f"{gnb_ver}-{gnb_source[:7]}",
             "PACKAGE_KEY_FILE": str(key_file),
             "STAGING_DIR": staging_dir,
         }

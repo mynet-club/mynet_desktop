@@ -108,7 +108,7 @@ def main():
         der = bytes.fromhex("302e020100300506032b657004220420") + base64.b64decode(key.read_bytes())
         public.write_bytes(base64.b64encode(subprocess.check_output(
             ["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"], input=der)[-32:]))
-        products = ("mynet-agent", "gnb", "mynet-updater")
+        products = ("mynet-agent", "gnb", "mynet-updater", "utc-client")
         builds = {name: package(base / name, name, key) for name in products}
         plan = {"packages": products, "sequence": 1, "channel": "beta",
                 "issued_at": "2026-12-18T00:00:00Z", "expires_at": "2026-12-25T00:00:00Z",
@@ -118,8 +118,7 @@ def main():
         spec.write_bytes(release.json_bytes(plan))
         subprocess.run([sys.executable, SCRIPT, "build", "--spec", spec, "--out", stage, "--key", key], check=True)
         lite = dict(builds)
-        for name in ("mynet-gui", "utc-client"):
-            lite[name] = package(base / name, name, key)
+        lite["mynet-gui"] = package(base / "mynet-gui", "mynet-gui", key)
         lite_spec = base / "lite.json"
         lite_spec.write_bytes(release.json_bytes(dict(plan, packages=list(lite),
             bundle=dict(plan["bundle"], edition="mynet-lite", recommended=lite))))
@@ -168,11 +167,11 @@ def main():
             env = os.environ | {"CTL_TOKEN": "test-token"}
             first = subprocess.run(cmd, env=env, capture_output=True)
             assert first.returncode and b"503" in first.stderr, first.stderr
-            assert ctl.posts.count("/api/v2/package-artifacts") == 3
+            assert ctl.posts.count("/api/v2/package-artifacts") == len(products)
             assert ctl.posts.count("/api/v2/bundle-installers") == 1
             assert not any("bundle-manifest.json" in path for path in ctl.files)
             subprocess.run(cmd, env=env, check=True)
-            assert ctl.posts.count("/api/v2/package-artifacts") == 3
+            assert ctl.posts.count("/api/v2/package-artifacts") == len(products)
             assert ctl.posts.count("/api/v2/bundle-installers") == 1
             assert any("bundle-manifest.json" in path for path in ctl.files)
             before = len(ctl.posts)
@@ -244,6 +243,7 @@ def main():
             ("shared-gui", "mynet-gui", gui_target),
             ("owrt-agent", "mynet-agent", owrt_target),
             ("owrt-gnb", "gnb", owrt_target),
+            ("owrt-utc", "utc-client", owrt_target),
             ("owrt-upd", "mynet-updater", owrt_target),
             ("owrt-luci", "luci-app-mynet", owrt_target),
         ]:
@@ -257,10 +257,11 @@ def main():
         multi_plan = {
             "packages": m_pkgs,
             "sequence": 1,
-            "product_sequences": {"mynet-agent": 2, "gnb": 2, "mynet-updater": 2},
+            "product_sequences": {"mynet-agent": 2, "gnb": 2, "mynet-updater": 2, "utc-client": 2},
             "previous_indexes": {
                 "mynet-agent": "stage/indexes/mynet-agent.json",
                 "gnb": "stage/indexes/gnb.json",
+                "utc-client": "stage/indexes/utc-client.json",
                 "mynet-updater": "stage/indexes/mynet-updater.json",
             },
             "channel": "beta",
@@ -289,7 +290,7 @@ def main():
                     "installers": [{"src": owrt_ipk.name, "file": "mynet-cli_openwrt_amd64_sdk-23.05_v1.1.0.ipk"}],
                     "recommended": {
                         "mynet-agent": m_ids["owrt-agent"], "gnb": m_ids["owrt-gnb"],
-                        "mynet-updater": m_ids["owrt-upd"],
+                        "mynet-updater": m_ids["owrt-upd"], "utc-client": m_ids["owrt-utc"],
                     },
                     "optional_packages": {"luci-app-mynet": m_ids["owrt-luci"]},
                 },
@@ -348,7 +349,7 @@ def main():
         owrt_a53 = {**owrt_arm64_shared, "abi": "aarch64_cortex-a53"}
         owrt_gen = {**owrt_arm64_shared, "abi": "aarch64_generic"}
         arm_pkgs, arm_ids = [], {}
-        for sub, prod in [("owrt24-arm64-agent", "mynet-agent"), ("owrt24-arm64-gnb", "gnb"), ("owrt24-arm64-upd", "mynet-updater")]:
+        for sub, prod in [("owrt24-arm64-agent", "mynet-agent"), ("owrt24-arm64-gnb", "gnb"), ("owrt24-arm64-upd", "mynet-updater"), ("owrt24-arm64-utc", "utc-client")]:
             s, bid = pkg_for(sub, prod, owrt_arm64_shared, ver="1.2.0")
             arm_pkgs.append(s)
             arm_ids[prod] = bid
@@ -398,12 +399,12 @@ def main():
         bad_agent_sub, bad_agent_bid = pkg_for("ok-agent-rc16", "mynet-agent", TARGET, ver="0.5.0-rc.16")
         bad_gnb_sub, bad_gnb_bid = pkg_for("ok-gnb-169", "gnb", TARGET, ver="1.6.9")
         bad_plan = {
-            "packages": [bad_upd_sub, bad_agent_sub, bad_gnb_sub],
+            "packages": [bad_upd_sub, bad_agent_sub, bad_gnb_sub, "utc-client"],
             "sequence": 1, "channel": "beta",
             "issued_at": "2026-12-18T00:00:00Z", "expires_at": "2026-12-25T00:00:00Z",
             "bundle": {
                 "edition": "mynet-cli", "target": TARGET, "release_version": "0.5.0-rc.16", "sequence": 1,
-                "recommended": {"mynet-agent": bad_agent_bid, "gnb": bad_gnb_bid, "mynet-updater": bad_upd_bid},
+                "recommended": {"mynet-agent": bad_agent_bid, "gnb": bad_gnb_bid, "utc-client": builds["utc-client"], "mynet-updater": bad_upd_bid},
             },
         }
         bad_spec = base / "bad-updater.json"
@@ -413,9 +414,9 @@ def main():
 
         # 2) Bundle 0.5.0-rc.16 with independent updater (1.1.1) and gnb (1.6.9) passes build + verify-stage.
         good_upd_sub, good_upd_bid = pkg_for("ok-upd-111", "mynet-updater", TARGET, ver="1.1.1")
-        good_plan = dict(bad_plan, packages=[good_upd_sub, bad_agent_sub, bad_gnb_sub],
+        good_plan = dict(bad_plan, packages=[good_upd_sub, bad_agent_sub, bad_gnb_sub, "utc-client"],
                          bundle=dict(bad_plan["bundle"], recommended={
-                             "mynet-agent": bad_agent_bid, "gnb": bad_gnb_bid, "mynet-updater": good_upd_bid,
+                             "mynet-agent": bad_agent_bid, "gnb": bad_gnb_bid, "utc-client": builds["utc-client"], "mynet-updater": good_upd_bid,
                          }))
         good_spec, good_stage = base / "good-rc16.json", base / "good-rc16-stage"
         good_spec.write_bytes(release.json_bytes(good_plan))
@@ -423,7 +424,7 @@ def main():
         subprocess.run([sys.executable, SCRIPT, "verify-stage", "--stage", good_stage, "--pub", public], check=True)
 
         # 3) Matrix plan scripts must resolve independent component versions (never stamping bundle 0.5.0-rc.16 onto updater/gnb/utc).
-        # Keep this historical rc.16 fixture independent of sibling checkout versions.
+        # An old main checkout must not override the independent Beta pin.
         workspace = base / "matrix-workspace"
         for name, content in {
             "mynet_agent/mynet/upgrade/generation_v2.go": 'const UpdaterVersionV2 = "1.1.1"',
@@ -439,13 +440,25 @@ def main():
         )
         assert "mynet-agent=0.5.0-rc.16" in plat_plan, plat_plan
         assert "mynet-updater=1.1.1" in plat_plan, plat_plan
-        assert "gnb=1.6.9" in plat_plan, plat_plan
+        assert "gnb=1.7.0-beta" in plat_plan, plat_plan
         assert "utc-client=1.3.0-rc.16" in plat_plan, plat_plan
         owrt_plan = subprocess.check_output(
             ["sh", str(SCRIPT.with_name("build-v2-openwrt-matrix.sh")), "--plan", "--workspace", str(workspace), "--version", "0.5.0-rc.16"],
             text=True,
         )
-        assert "mynet-updater=1.1.1" in owrt_plan and "gnb=1.6.9" in owrt_plan, owrt_plan
+        assert "mynet-updater=1.1.1" in owrt_plan and "gnb=1.7.0-beta" in owrt_plan, owrt_plan
+
+        for matrix in ("build-v2-platform-matrix.sh", "build-v2-openwrt-matrix.sh"):
+            command = ["sh", str(SCRIPT.with_name(matrix)), "--plan", "--workspace", str(workspace)]
+            stable = subprocess.check_output(command + ["--channel", "stable"], text=True)
+            assert "gnb=1.7.0.1" in stable and "gnb=1.7.0-beta" not in stable, stable
+            for channel, wrong in (("stable", "1.7.0-beta"), ("beta", "1.7.0.1"), ("beta", "1.6.9")):
+                result = subprocess.run(command + ["--channel", channel, "--gnb-version", wrong],
+                                        capture_output=True, text=True)
+                assert result.returncode and f"GNB {channel} requires" in result.stderr, result
+            wrong_root = os.environ | {"MYNET_GNB_ROOT": str(workspace / "mynet_gnb")}
+            result = subprocess.run(command, env=wrong_root, capture_output=True, text=True)
+            assert result.returncode and "requires checkout" in result.stderr, result
 
         # 4) OpenWrt native revision 2.2.0-r26121811 sorts < 2.2.0 in SemVer 2.0.0.
         assert not release.semver_gte("2.2.0-r26121811", "2.2.0")

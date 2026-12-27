@@ -65,7 +65,7 @@ VERSION="${VERSION#v}"
 
 export MATRIX_JSON SCRIPT_DIR WORKSPACE_ROOT VERSION UPDATER_VERSION GNB_VERSION UTC_VERSION CHANNEL OS_FILTER ARCH_FILTER PKG_FILTER OUT_DIR KEY_FILE PLAN_ONLY
 
-exec python3 - << 'PYEOF'
+exec python3 -B - << 'PYEOF'
 import json
 import os
 from pathlib import Path
@@ -74,20 +74,21 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(os.environ["MATRIX_JSON"]).parent))
+from gnb_channels import resolve
+
 matrix = json.loads(Path(os.environ["MATRIX_JSON"]).read_text(encoding="utf-8"))
 script_dir = Path(os.environ["SCRIPT_DIR"])
 workspace = Path(os.environ["WORKSPACE_ROOT"])
 version = os.environ["VERSION"]
 channel = os.environ["CHANNEL"]
 
-def resolve_component_versions(ws: Path, bundle_ver: str) -> dict:
+def resolve_component_versions(ws: Path, bundle_ver: str, gnb_ver: str) -> dict:
     gen_go = (ws / "mynet_agent/mynet/upgrade/generation_v2.go").read_text(encoding="utf-8")
     m = re.search(r'^const\s+UpdaterVersionV2\s*=\s*"([^"]+)"', gen_go, re.M)
     if not m:
         sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
     updater_ver = os.environ.get("UPDATER_VERSION", "").lstrip("v") or m.group(1)
-    gnb_base = (Path(os.environ.get("MYNET_GNB_ROOT") or ws / "mynet_gnb") / "version").read_text(encoding="utf-8").strip()
-    gnb_ver = os.environ.get("GNB_VERSION", "").lstrip("v") or gnb_base
     utc_base = (ws / "mynet_utc/VERSION").read_text(encoding="utf-8").strip()
     prerelease = "-" + bundle_ver.split("-", 1)[1] if "-" in bundle_ver else ""
     utc_ver = os.environ.get("UTC_VERSION", "").lstrip("v") or (utc_base + prerelease)
@@ -98,7 +99,6 @@ def resolve_component_versions(ws: Path, bundle_ver: str) -> dict:
         "utc-client": utc_ver,
     }
 
-component_versions = resolve_component_versions(workspace, version)
 os_filter = [x for x in os.environ["OS_FILTER"].replace(",", " ").split() if x]
 arch_filter = [x for x in os.environ["ARCH_FILTER"].replace(",", " ").split() if x]
 pkg_filter = [x for x in os.environ["PKG_FILTER"].replace(",", " ").split() if x]
@@ -122,6 +122,16 @@ for t in matrix["targets"]:
 
 if not targets:
     sys.exit("✗ 过滤条件未匹配任何平台/架构/分包组合")
+
+# OpenWrt delegates the complete component set. A standalone GUI or
+# updater build should not require a provisioned GNB working tree.
+needs_gnb = any(t["os"] == "openwrt" or "gnb" in pkgs for t, pkgs in targets)
+gnb_ver = ""
+if needs_gnb:
+    gnb_repo, gnb_ver, gnb_source = resolve(workspace, channel, os.environ["GNB_VERSION"], plan_only)
+component_versions = resolve_component_versions(workspace, version, gnb_ver)
+if not needs_gnb:
+    component_versions.pop("gnb")
 
 def tool_status(name: str) -> str:
     return "OK" if shutil.which(name) else "MISSING"
@@ -159,8 +169,8 @@ for t, pkgs in targets:
     for pkg in pkgs:
         pmeta = matrix["packages"][pkg]
         repo = workspace / pmeta["repo"]
-        if pkg == "gnb" and os.environ.get("MYNET_GNB_ROOT"):
-            repo = Path(os.environ["MYNET_GNB_ROOT"]).resolve()
+        if pkg == "gnb":
+            repo = gnb_repo
         if not repo.is_dir():
             sys.exit(f"✗ 缺少源码仓库: {repo}")
         pout = out_dir / f"{t['os']}_{t['arch']}" / pkg
@@ -177,6 +187,8 @@ for t, pkgs in targets:
             "PACKAGE_OUTPUT": str(pout),
             "PACKAGE_KEY_FILE": str(key_file),
         }
+        if needs_gnb and pkg == "mynet-agent":
+            env["GNB_BASELINE"] = f"{gnb_ver}-{gnb_source[:7]}"
         cmd = ["sh", str(package_v2), pkg]
         print(f"+ ({repo}) {' '.join(cmd)} [{t['os']}/{t['arch']} version={pkg_ver}]", flush=True)
         subprocess.run(cmd, cwd=str(repo), env=env, check=True)
