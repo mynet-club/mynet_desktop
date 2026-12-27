@@ -9,7 +9,7 @@ set -eu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 AGENT_DIR=$(cd "${AGENT_DIR:-$ROOT/../mynet_agent}" && pwd)
-GNB_DIR_SRC=$(cd "${GNB_DIR_SRC:-$ROOT/../mynet_gnb}" && pwd)
+GNB_DIR_SRC="${GNB_DIR_SRC:-${MYNET_GNB_ROOT:-}}"
 GUI_DIR=$(cd "${GUI_DIR:-$ROOT/../mynet_gui}" && pwd)
 DIST_DIR="$ROOT/dist"
 
@@ -84,30 +84,31 @@ case "$TARGET" in
 esac
 
 # ── GNB 协同版本锁（SSOT: release-lock.json）─────────────────────────────
-GNB_LOCK_FILE="${GNB_LOCK_FILE:-$ROOT/release-lock.json}"
-GNB_LOCK_VERSION=""
-GNB_LOCK_COMMIT=""
-if [ -f "$GNB_LOCK_FILE" ] && command -v jq >/dev/null 2>&1; then
-  GNB_LOCK_VERSION=$(jq -r '.gnb.version // empty' "$GNB_LOCK_FILE")
-  GNB_LOCK_COMMIT=$(jq -r '.gnb.commit // empty' "$GNB_LOCK_FILE")
+# The old installer lock is only for historical builds. Never copy a
+# working tree into a Beta build or substitute the tooling commit.
+case "$VERSION" in
+  *-*) : "${PACKAGE_CHANNEL:=beta}" ;;
+  *)   : "${PACKAGE_CHANNEL:=stable}" ;;
+esac
+export PACKAGE_CHANNEL
+if [ "$PACKAGE_CHANNEL" = beta ]; then
+  GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb_integration}
+  pin=$(MYNET_GNB_ROOT="$GNB_DIR_SRC" python3 -B "$SCRIPT_DIR/gnb_channels.py" beta "${GNB_VERSION:-}")
+  GNB_VERSION=${pin%% *}
+  GNB_ACTUAL_FULL_COMMIT=${pin#* }
+  [ -z "${GNB_DIR:-}" ] || { echo "Beta requires a clean build from its pinned source" >&2; exit 1; }
+else
+  GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb}
+  GNB_LOCK_FILE="${GNB_LOCK_FILE:-$ROOT/release-lock.json}"
+  GNB_LOCK_VERSION=$(jq -er '.gnb.version' "$GNB_LOCK_FILE")
+  GNB_VERSION=${GNB_VERSION:-$GNB_LOCK_VERSION}
+  GNB_ACTUAL_FULL_COMMIT=$(jq -er '.gnb.ref' "$GNB_LOCK_FILE")
+  case "$GNB_VERSION" in 1.6.9|1.6.9.*) ;; *) echo "Only historical GNB rollback is available" >&2; exit 1 ;; esac
+  [ "$GNB_VERSION" = "$GNB_LOCK_VERSION" ] && [ "$(git -C "$GNB_DIR_SRC" rev-parse HEAD)" = "$GNB_ACTUAL_FULL_COMMIT" ] ||
+    { echo "Historical GNB checkout does not match release-lock.json" >&2; exit 1; }
 fi
-GNB_ACTUAL_COMMIT=$(git -C "$GNB_DIR_SRC" rev-parse --short HEAD 2>/dev/null || echo "unknown")
-GNB_ACTUAL_FULL_COMMIT=$(git -C "$GNB_DIR_SRC" rev-parse HEAD 2>/dev/null || echo "unknown")
-GNB_VERSION="${GNB_VERSION:-${GNB_LOCK_VERSION:-unknown}}"
+GNB_ACTUAL_COMMIT=$(printf '%.7s' "$GNB_ACTUAL_FULL_COMMIT")
 GNB_BASELINE="${GNB_VERSION}-${GNB_ACTUAL_COMMIT}"
-
-if [ -n "$GNB_LOCK_COMMIT" ] && [ "$GNB_ACTUAL_FULL_COMMIT" != "unknown" ]; then
-  case "$GNB_ACTUAL_FULL_COMMIT" in
-    "$GNB_LOCK_COMMIT"* ) ;;
-    * )
-      if [ "${GNB_LOCK_STRICT:-0}" = "1" ]; then
-        echo "✗ mynet_gnb HEAD ($GNB_ACTUAL_COMMIT) 与 release-lock.json 锁定值 ($GNB_LOCK_COMMIT) 不一致" >&2
-        exit 1
-      fi
-      echo "⚠ 警告：mynet_gnb HEAD ($GNB_ACTUAL_COMMIT) 与 release-lock.json ($GNB_LOCK_COMMIT) 不一致；继续使用实际 commit 注入版本戳" >&2
-      ;;
-  esac
-fi
 
 echo "▸ MyNet 发布流水线：target=${TARGET} arch=${ARCH:-auto} version=${VERSION} gnb=${GNB_BASELINE}"
 
@@ -136,7 +137,9 @@ build_gnb_for() {
   fi
 
   _src_copy="$WORK_TMP/gnb_src_${_plat}_${_arch}"
-  cp -R "$GNB_DIR_SRC" "$_src_copy"
+  mkdir -p "$_src_copy"
+  git -C "$GNB_DIR_SRC" archive -o "$_src_copy.tar" "$GNB_ACTUAL_FULL_COMMIT"
+  tar xf "$_src_copy.tar" -C "$_src_copy"
 
   case "$_plat" in
     linux)

@@ -10,12 +10,14 @@ LOCK = Path(__file__).resolve().parents[1] / "release-lock.json"
 
 def resolve(workspace, channel, requested, plan):
     pins = json.loads(LOCK.read_text())["gnb_channels"]
-    if channel not in ("beta", "stable"):
-        raise SystemExit(f"Unsupported GNB channel: {channel}")
+    if channel != "beta" or set(pins) != {"beta"}:
+        raise SystemExit(f"GNB {channel} requires an active pin; only 1.7.0-beta is enabled")
     pin = pins[channel]
     version, source = pin["version"], pin["source"]
     if not all(re.fullmatch("[0-9a-f]{40}", pin[k]) for k in ("checkout", "source")):
         raise SystemExit("GNB checkout and source require full commit IDs")
+    if version != "1.7.0-beta":
+        raise SystemExit("Expected GNB 1.7.0-beta")
     if requested and requested.removeprefix("v") != version:
         raise SystemExit(f"GNB {channel} requires {version}, got {requested}")
     override = os.environ.get("MYNET_GNB_ROOT")
@@ -39,6 +41,13 @@ def resolve(workspace, channel, requested, plan):
             raise SystemExit(f"GNB {channel} lock mismatch: {key}")
     if read("git", "show", f"{source}:version") != version.removesuffix("-beta"):
         raise SystemExit("GNB source version mismatch")
-    if channel == "stable":
-        read("sh", "scripts/release-sources.sh", "verify", channel, "v" + version)
+    read("sh", "scripts/release-sources.sh", "verify", channel, "v" + version)
     return repo, version, source
+
+if __name__ == "__main__":
+    import contextlib
+    import sys
+
+    with contextlib.redirect_stdout(sys.stderr):
+        _, version, source = resolve(LOCK.parent.parent, sys.argv[1], sys.argv[2], False)
+    print(version, source)

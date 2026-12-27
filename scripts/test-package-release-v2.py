@@ -450,9 +450,10 @@ def main():
 
         for matrix in ("build-v2-platform-matrix.sh", "build-v2-openwrt-matrix.sh"):
             command = ["sh", str(SCRIPT.with_name(matrix)), "--plan", "--workspace", str(workspace)]
-            stable = subprocess.check_output(command + ["--channel", "stable"], text=True)
-            assert "gnb=1.7.0.1" in stable and "gnb=1.7.0-beta" not in stable, stable
-            for channel, wrong in (("stable", "1.7.0-beta"), ("beta", "1.7.0.1"), ("beta", "1.6.9")):
+            stable = subprocess.run(command + ["--channel", "stable"], text=True, capture_output=True)
+            assert stable.returncode and "GNB stable requires" in stable.stderr, stable
+            for channel, wrong in (("stable", "1.7.0.1"), ("stable", "1.7.0-beta"),
+                                   ("beta", "1.7.0.1"), ("beta", "1.7.1-beta"), ("beta", "1.6.9")):
                 result = subprocess.run(command + ["--channel", channel, "--gnb-version", wrong],
                                         capture_output=True, text=True)
                 assert result.returncode and f"GNB {channel} requires" in result.stderr, result

@@ -89,7 +89,7 @@ sh scripts/test-package-release-ctl.sh "$STAGE" "$RELEASE_PUBLIC_KEY_FILE" /path
 
 ## GNB 内部候选来源
 
-两个 v2 矩阵按 `release-lock.json` 的 `gnb_channels` 选择工作树。Beta 使用 `mynet_gnb_integration`，Stable 使用 `mynet_gnb_stable`，后者仅适用于已批准的 1.7.0.1 内部例外。旧安装器与生产工作流仍读取顶层 `gnb`，该锁独立维护。
+两个 v2 矩阵仅接受 `release-lock.json` 的 `gnb_channels.beta`，对应 `mynet_gnb_integration` 的 `beta/1.7.0`。撤销 1.7.0.1 后，指定 Stable 会失败。顶层 `gnb` 仅保留历史生产组合。作者正式发布后合入源码、重新验证并冻结 1.7.0，之后才开 1.7.1-beta。
 
 `checkout` 固定构建脚本和渠道表所在的提交，`source` 固定渠道表导出的产品源码。编译机使用其他目录时用 `MYNET_GNB_ROOT` 指向与 checkout 一致的 Git 工作树，必须具备 source 对象和校验所需历史。仅预览计划时允许缺少默认工作树，此时会明确提示未校验来源。指定 `--gnb-version` 只能复述渠道版本。
 

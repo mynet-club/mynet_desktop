@@ -19,7 +19,7 @@ UPDATER_VERSION="${UPDATER_VERSION:-}"
 CHANNEL="${PACKAGE_CHANNEL:-}"
 AGENT_DIR="${AGENT_DIR:-$ROOT/../mynet_agent}"
 GUI_DIR="${GUI_DIR:-$ROOT/../mynet_gui}"
-GNB_DIR_SRC="${GNB_DIR_SRC:-$ROOT/../mynet_gnb}"
+GNB_DIR_SRC="${GNB_DIR_SRC:-${MYNET_GNB_ROOT:-}}"
 GNB_BIN_DIR=""
 STAGE_DIR=""
 OUT_DIR=""
@@ -73,10 +73,16 @@ if [ -z "$CHANNEL" ]; then
   esac
 fi
 
-if [ -z "$GNB_VERSION" ] || [ "$GNB_VERSION" = "unknown" ]; then
-  if [ -f "$ROOT/release-lock.json" ] && command -v jq >/dev/null 2>&1; then
-    GNB_VERSION=$(jq -r '.gnb.version // empty' "$ROOT/release-lock.json")
-  fi
+if [ "$CHANNEL" = beta ]; then
+  GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb_integration}
+  pin=$(MYNET_GNB_ROOT="$GNB_DIR_SRC" python3 -B "$SCRIPT_DIR/gnb_channels.py" beta "$GNB_VERSION")
+  GNB_VERSION=${pin%% *}
+  GNB_COMMIT=${pin#* }
+else
+  GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb}
+  GNB_VERSION=${GNB_VERSION:-$(jq -er '.gnb.version' "$ROOT/release-lock.json")}
+  case "${GNB_VERSION#v}" in 1.6.9|1.6.9.*) ;; *) echo "Inactive GNB channel/version" >&2; exit 1 ;; esac
+  GNB_COMMIT=$(git -C "$GNB_DIR_SRC" rev-parse HEAD)
 fi
 GNB_VER_BARE="${GNB_VERSION#v}"
 if [ -z "$GNB_VER_BARE" ] || [ "$GNB_VER_BARE" = "unknown" ]; then
@@ -94,7 +100,7 @@ GNB_BIN_DIR=$(cd "$GNB_BIN_DIR" && pwd)
 
 AGENT_COMMIT=$(git -C "$AGENT_DIR" rev-parse HEAD 2>/dev/null || printf '%040d' 0)
 GUI_COMMIT=$(git -C "$GUI_DIR" rev-parse HEAD 2>/dev/null || printf '%s' "$AGENT_COMMIT")
-GNB_COMMIT=$(git -C "$GNB_DIR_SRC" rev-parse HEAD 2>/dev/null || printf '%s' "$AGENT_COMMIT")
+
 [ -n "$GNB_BASELINE" ] || GNB_BASELINE="${GNB_VER_BARE}-$(printf '%s' "$GNB_COMMIT" | cut -c1-7)"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mynet-v2-inst.XXXXXX")
