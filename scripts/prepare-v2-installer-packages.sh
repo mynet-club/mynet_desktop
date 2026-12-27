@@ -97,6 +97,9 @@ UPDATER_VER_BARE="${UPDATER_VERSION#v}"
 AGENT_DIR=$(cd "$AGENT_DIR" && pwd)
 GUI_DIR=$(cd "$GUI_DIR" && pwd)
 GNB_BIN_DIR=$(cd "$GNB_BIN_DIR" && pwd)
+if [ "$CHANNEL" = beta ]; then
+  python3 -B "$SCRIPT_DIR/gnb_build_record.py" verify "$GNB_BIN_DIR" "$OS" "$ARCH" "$GNB_COMMIT" "$AGENT_DIR" "$GUI_DIR"
+fi
 
 AGENT_COMMIT=$(git -C "$AGENT_DIR" rev-parse HEAD 2>/dev/null || printf '%040d' 0)
 GUI_COMMIT=$(git -C "$GUI_DIR" rev-parse HEAD 2>/dev/null || printf '%s' "$AGENT_COMMIT")

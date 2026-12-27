@@ -186,6 +186,9 @@ build_gnb_for() {
       cp "$_src_copy/gnb" "$_src_copy/gnb_ctl" "$_src_copy/gnb_crypto" "$_src_copy/gnb_es" "$_out/"
       ;;
   esac
+  if [ "$PACKAGE_CHANNEL" = beta ] && [ "$_plat" != darwin ]; then
+    python3 -B "$SCRIPT_DIR/gnb_build_record.py" write "$_out" "$_plat" "$_arch" "$GNB_ACTUAL_FULL_COMMIT" "$AGENT_DIR" "$GUI_DIR"
+  fi
   printf '%s' "$_out"
 }
 
@@ -316,6 +319,9 @@ release_darwin() {
 
   sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_stage"
   sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_gnb"
+  if [ "$PACKAGE_CHANNEL" = beta ]; then
+    python3 -B "$SCRIPT_DIR/gnb_build_record.py" write "$_gnb" darwin "$_a" "$GNB_ACTUAL_FULL_COMMIT" "$AGENT_DIR" "$GUI_DIR"
+  fi
   [ -n "$_utc_dir" ] && sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_utc_dir"
   sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$_slim"
   _v2_dir=$(prepare_v2_packages_for darwin "$_a" "$_gnb" "$_stage")
