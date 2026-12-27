@@ -358,6 +358,8 @@ impl ProbeOutcome {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ExitProbeBrief {
     #[serde(default)]
+    pub recovering: bool,
+    #[serde(default)]
     pub reachable: bool,
     #[serde(default)]
     pub rtt_ms: f64,
@@ -369,6 +371,9 @@ impl ExitProbeBrief {
     pub fn menu_text(&self) -> String {
         if !self.monitoring {
             return "未监测".to_string();
+        }
+        if self.reachable && self.recovering {
+            return "恢复确认中".to_string();
         }
         if self.reachable {
             if self.rtt_ms > 0.0 {
@@ -1638,8 +1643,22 @@ mod tests {
     }
 
     #[test]
+    fn exit_health_compatibility() {
+        for (raw, expected) in [
+            (r#"{"monitoring":true,"reachable":true}"#, "可达"),
+            (r#"{"monitoring":true,"reachable":true,"recovering":true}"#, "恢复确认中"),
+            (r#"{"monitoring":true,"recovering":true}"#, "不可达"),
+            (r#"{"recovering":true}"#, "未监测"),
+        ] {
+            let probe: ExitProbeBrief = serde_json::from_str(raw).unwrap();
+            assert_eq!(probe.menu_text(), expected);
+        }
+    }
+
+    #[test]
     fn accel_menu_snapshot_formats_all_states() {
         let reachable = ExitProbeBrief {
+            recovering: false,
             monitoring: true,
             reachable: true,
             rtt_ms: 28.4,
@@ -1667,6 +1686,7 @@ mod tests {
             false,
             0,
             &ExitProbeBrief {
+                recovering: false,
                 monitoring: true,
                 reachable: false,
                 rtt_ms: 0.0,
