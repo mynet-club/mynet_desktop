@@ -22,8 +22,8 @@
     "stable": {
       "repo": "mynet_gnb_stable",
       "version": "1.7.0.1",
-      "checkout": "f84169c5f155e8ae85f5c69c2fd29a9fa8607a19",
-      "source": "90ae65c3c9fca5707b03a56aa9117c464d073ee9"
+      "checkout": "af2770ad7fdfe41fd782fcebcdaa4371dbd42f99",
+      "source": "a2a4abd06ffd749605dadf396312fc35970de7ce"
     }
   },
   "utcd": {
