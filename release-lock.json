@@ -33,8 +33,8 @@
     }
   },
   "tips_kb": {
-    "version": "v20261216.1",
-    "sha256": "a68b8bc887c71ab2ec687b9ece861c9ecbd0ee657d01c898937a56289bdd043d",
+    "version": "v20261229.2",
+    "sha256": "2ab53e20f2c45bfcd2463022afb10c7dcd3fdc90098d85cf06e20057faa0b0f2",
     "source_path": "/d/kb/tips-kb.json"
   }
 }
