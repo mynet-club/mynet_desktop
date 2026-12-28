@@ -189,6 +189,11 @@ for t, pkgs in targets:
         }
         if needs_gnb and pkg == "mynet-agent":
             env["GNB_BASELINE"] = f"{gnb_ver}-{gnb_source[:7]}"
+        if pkg == "gnb" and t["os"] == "darwin" and os.getenv("MYNET_GNB_TEST_ADHOC") == "1":
+            if channel != "beta" or sys.platform != "linux":
+                sys.exit("Ad hoc GNB signing is only for internal Linux cross-builds")
+            env["PACKAGE_STRIP"] = str(script_dir / "gnb-test-strip.sh")
+            env["GNB_TEST_ARCH"] = t["arch"]
         cmd = ["sh", str(package_v2), pkg]
         print(f"+ ({repo}) {' '.join(cmd)} [{t['os']}/{t['arch']} version={pkg_ver}]", flush=True)
         subprocess.run(cmd, cwd=str(repo), env=env, check=True)

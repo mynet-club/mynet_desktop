@@ -16,8 +16,8 @@
     "beta": {
       "repo": "mynet_gnb_integration",
       "version": "1.7.0-beta",
-      "checkout": "caf52eec8bfbd045557e497be2a38baaa7183fd3",
-      "source": "feb157b5397575d8cfb28f37cf12f5b64ab21c9e"
+      "checkout": "d6bac5ccf1f2eae1262eca01f5ff765ddbfe13af",
+      "source": "0023ba69437e70196d595dbf510e39ffdfa2a117"
     }
   },
   "utcd": {
