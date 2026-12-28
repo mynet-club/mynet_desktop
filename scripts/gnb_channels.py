@@ -8,8 +8,9 @@ import subprocess
 LOCK = Path(__file__).resolve().parents[1] / "release-lock.json"
 
 
-def resolve(workspace, channel, requested, plan):
-    pins = json.loads(LOCK.read_text())["gnb_channels"]
+def resolve(workspace, channel, requested, plan, *, pins=None):
+    if pins is None:
+        pins = json.loads(LOCK.read_text())["gnb_channels"]
     if channel != "beta" or set(pins) != {"beta"}:
         raise SystemExit(f"GNB {channel} requires an active pin; only 1.7.0-beta is enabled")
     pin = pins[channel]

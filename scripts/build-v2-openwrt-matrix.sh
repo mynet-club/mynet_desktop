@@ -132,7 +132,7 @@ for tgt in matrix["targets"]:
         base_parts = ["mynet-cli", "openwrt", tgt["goarch"], f"sdk-{s}"]
         if abi:
             base_parts.append(abi)
-        native_file = f"{'_'.join(base_parts)}_v{version}.{smeta['native_ext']}"
+        native_file = f"luci-app-mynet-{version}-r{pkg_release}-sdk{s}-{tgt['native_arch']}.{smeta['native_ext']}"
         tgz_file = f"{'_'.join(base_parts)}_v{version}.tgz"
         cells.append({
             "series": s,
@@ -163,9 +163,12 @@ if not m_upd:
     sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
 utc_base = (workspace / "mynet_utc/VERSION").read_text(encoding="utf-8").strip()
 prerelease = "-" + version.split("-", 1)[1] if "-" in version else ""
-gnb_repo, gnb_ver, gnb_source = resolve(workspace, channel, os.environ["GNB_VERSION"], plan_only)
+lock = dict(re.findall(r"^MYNET_(\w+):=(\S+)$", (workspace / "mynet_openwrt/versions.mk").read_text(), re.M))
+pins = {"beta": {"repo": "mynet_gnb_integration", "version": lock["GNB_VERSION"],
+                 "source": lock["GNB_REF"], "checkout": lock["GNB_CHECKOUT"]}}
+gnb_repo, gnb_ver, gnb_source = resolve(workspace, channel, os.environ["GNB_VERSION"], plan_only, pins=pins)
 component_versions = {
-    "mynet-agent": version,
+    "mynet-agent": lock["AGENT_VERSION"] + prerelease,
     "mynet-updater": os.environ.get("UPDATER_VERSION", "").lstrip("v") or m_upd.group(1),
     "gnb": gnb_ver,
     "utc-client": os.environ.get("UTC_VERSION", "").lstrip("v") or (utc_base + prerelease),
@@ -188,6 +191,8 @@ key_file = Path(os.environ["KEY_FILE"]).resolve()
 agent_repo = workspace / "mynet_agent"
 utc_repo = workspace / "mynet_utc"
 openwrt_repo = workspace / "mynet_openwrt"
+if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=agent_repo, text=True).strip() != lock["AGENT_REF"]:
+    sys.exit("OpenWrt Agent checkout mismatch")
 for r in (agent_repo, gnb_repo, utc_repo, openwrt_repo):
     if not r.is_dir():
         sys.exit(f"✗ 缺少源码仓库目录: {r}")
@@ -273,10 +278,8 @@ for c in cells:
         # 准备 flat v2-packages 与解包出的 mynet/mynetd/gnb 供 package_sdk.sh 使用
         flat_v2 = sdir / "flat-v2"
         bins_dir = sdir / "bins"
-        gnb_bins = sdir / "gnb-bins"
         flat_v2.mkdir()
         bins_dir.mkdir()
-        gnb_bins.mkdir()
         for prod in ("mynet-agent", "mynet-updater", "gnb", "utc-client"):
             pout = pkg_dirs[prod]["dir"]
             shutil.copyfile(pout / "pkg.tgz", flat_v2 / f"{prod}.tgz")
@@ -285,16 +288,10 @@ for c in cells:
             for b in ("mynet", "mynetd"):
                 (bins_dir / b).write_bytes(tar.extractfile(f"bin/{b}").read())
                 os.chmod(bins_dir / b, 0o755)
-        with tarfile.open(flat_v2 / "gnb.tgz") as tar:
-            for b in ("gnb", "gnb_ctl", "gnb_es", "gnb_crypto"):
-                (gnb_bins / b).write_bytes(tar.extractfile(f"bin/{b}").read())
-                os.chmod(gnb_bins / b, 0o755)
-
         shared_builds[shared_key] = {
             "pkg_dirs": pkg_dirs,
             "flat_v2": flat_v2,
             "bins_dir": bins_dir,
-            "gnb_bins": gnb_bins,
         }
 
     sb = shared_builds[shared_key]
@@ -311,17 +308,9 @@ for c in cells:
     run_cmd([
         "sh", str(openwrt_repo / "scripts/tools/package_sdk.sh"),
         "all", c["sdk_version"], c["sdk_target"], str(cell_out),
-        str(sb["bins_dir"] / "mynet"), str(sb["bins_dir"] / "mynetd"), str(sb["gnb_bins"]),
+        str(sb["bins_dir"] / "mynet"), str(sb["bins_dir"] / "mynetd"),
     ], openwrt_repo, sdk_env)
 
-    agent_pkgs = sorted(cell_out.glob(f"mynet-agent*.{c['native_ext']}"))
-    if len(agent_pkgs) != 1:
-        sys.exit(f"✗ 期望产出 1 个 mynet-agent.{c['native_ext']}，实际: {agent_pkgs}")
-    native_src = agent_pkgs[0]
-
-    # OpenWrt 一键安装走原生包：mynet-cli（mynet-agent 包，内置 updater/gnb v2 分包）
-    # 之外还必须带上 luci-app-mynet 原生包，否则装完没有 LuCI 向导可打开
-    # （独立 TGZ 的 recommended 只有 agent/updater/gnb，不带 LuCI 页面文件）。
     luci_pkgs = sorted(cell_out.glob(f"luci-app-mynet*.{c['native_ext']}"))
     if len(luci_pkgs) != 1:
         sys.exit(f"✗ 期望产出 1 个 luci-app-mynet.{c['native_ext']}，实际: {luci_pkgs}")
@@ -341,15 +330,12 @@ for c in cells:
         "target": target_obj,
         "release_version": version,
         "sequence": 1,
-        "generate_tgz": True,
+        "generate_tgz": False,
+        "offline_bundle": False,
         "installers": [
             {
-                "src": str(native_src.relative_to(out_dir)),
-                "file": c["native_installer_file"],
-            },
-            {
                 "src": str(luci_src.relative_to(out_dir)),
-                "file": luci_src.name,
+                "file": c["native_installer_file"],
             },
         ],
         "recommended": {
