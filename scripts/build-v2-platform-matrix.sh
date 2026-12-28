@@ -73,6 +73,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(os.environ["MATRIX_JSON"]).parent))
 from gnb_channels import resolve
@@ -144,8 +145,12 @@ if plan_only:
     print("-" * 110)
     for t, pkgs in targets:
         tc = t["toolchain"]
-        cg = f"{tc['c_gnb']}({tool_status(tc['c_gnb'])})"
-        cu = f"{tc['c_utc']}({tool_status(tc['c_utc'])})"
+        if sys.platform == "darwin" and t["os"] == "darwin":
+            cpu = {"amd64": "x86_64", "arm64": "arm64"}[t["arch"]]
+            cg = f"clang -arch {cpu}({tool_status('clang')})"
+        else:
+            cg = f"{tc['c_gnb']}({tool_status(tc['c_gnb'])})"
+        cu = f"{tc['c_utc']}({tool_status(tc['c_utc'])})" if "utc-client" in pkgs else "-"
         print(f"{t['os']:<9} {t['arch']:<7} {t['libc']:<8} {cg:<30} {cu:<30} {','.join(pkgs)}")
     print("-" * 110)
     print("提示: OpenWrt 按 sdk_series 与 ABI 细分，请使用 build-v2-openwrt-matrix.sh --plan 查看。")
@@ -190,13 +195,20 @@ for t, pkgs in targets:
         if needs_gnb and pkg == "mynet-agent":
             env["GNB_BASELINE"] = f"{gnb_ver}-{gnb_source[:7]}"
         if pkg == "gnb" and t["os"] == "darwin" and os.getenv("MYNET_GNB_TEST_ADHOC") == "1":
-            if channel != "beta" or sys.platform != "linux":
-                sys.exit("Ad hoc GNB signing is only for internal Linux cross-builds")
+            if channel != "beta" or sys.platform not in ("linux", "darwin"):
+                sys.exit("Ad hoc GNB signing requires an internal Linux or Darwin beta build")
             env["PACKAGE_STRIP"] = str(script_dir / "gnb-test-strip.sh")
             env["GNB_TEST_ARCH"] = t["arch"]
         cmd = ["sh", str(package_v2), pkg]
         print(f"+ ({repo}) {' '.join(cmd)} [{t['os']}/{t['arch']} version={pkg_ver}]", flush=True)
-        subprocess.run(cmd, cwd=str(repo), env=env, check=True)
+        # Makefile.Darwin invokes literal strip. Keep the wrapper private to this build.
+        if sys.platform == "darwin" and env.get("PACKAGE_STRIP") == str(script_dir / "gnb-test-strip.sh"):
+            with tempfile.TemporaryDirectory(prefix="gnb-test-tools-") as tools:
+                (Path(tools) / "strip").symlink_to(script_dir / "gnb-test-strip.sh")
+                env["PATH"] = tools + os.pathsep + env["PATH"]
+                subprocess.run(cmd, cwd=str(repo), env=env, check=True)
+        else:
+            subprocess.run(cmd, cwd=str(repo), env=env, check=True)
         built_packages.append(str(pout.relative_to(out_dir)))
 
 if openwrt_delegated:

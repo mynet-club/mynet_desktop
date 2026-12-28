@@ -126,3 +126,9 @@ sh scripts/build-v2-openwrt-matrix.sh \
 ```
 
 规则与验收口径见 `mynet_ctl/docs/knowledge-base/spec/openwrt-release-matrix.md`。
+
+### macOS 本地隔离验证
+
+在隔离工作区核对上面的 Beta 来源锁。只验证组件时选择 `--os darwin --arch "arm64 amd64" --packages gnb --gnb-version 1.7.0-beta`，宿主版本单独传入。仅内部测试在这一条构建命令前设置 `MYNET_GNB_TEST_ADHOC=1`，并使用临时测试包密钥。Darwin 原生构建为每个目标创建临时工具目录，对四个程序分别检查单一架构，执行 strip、临时签名和严格验签。Linux 交叉构建沿用 osxcross 和 rcodesign。两种路径的测试包都不得进入发布索引。
+
+Mach-O 临时签名只供本地执行。包签名、原版升级器信任、Apple 分发签名和公证须分别核验。不要用测试信任替换在用信任。已装同版本异构建时保留拒绝结果，不强制覆盖。
