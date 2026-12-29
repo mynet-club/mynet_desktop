@@ -85,7 +85,7 @@ workspace = Path(os.environ["WORKSPACE_ROOT"])
 version = os.environ["VERSION"]
 channel = os.environ["CHANNEL"]
 
-def resolve_component_versions(ws: Path, bundle_ver: str, gnb_ver: str) -> dict:
+def resolve_component_versions(ws: Path, gnb_ver: str) -> dict:
     gen_go = (ws / "mynet_agent/mynet/upgrade/generation_v2.go").read_text(encoding="utf-8")
     m = re.search(r'^const\s+UpdaterVersionV2\s*=\s*"([^"]+)"', gen_go, re.M)
     if not m:
@@ -93,7 +93,8 @@ def resolve_component_versions(ws: Path, bundle_ver: str, gnb_ver: str) -> dict:
     updater_ver = os.environ.get("UPDATER_VERSION", "").lstrip("v") or m.group(1)
     utc_ver = utc_version("linux")
     return {
-        "mynet-agent": bundle_ver,
+        "mynet-agent": version if plan_only else LOCK["agent"]["version"],
+        "mynet-gui": LOCK["gui"]["version"],
         "mynet-updater": updater_ver,
         "gnb": gnb_ver,
         "utc-client": utc_ver,
@@ -131,7 +132,7 @@ if needs_gnb:
     gnb_repo, gnb_ver, gnb_source = resolve(workspace, channel, os.environ["GNB_VERSION"], plan_only)
 utc_targets = {t["os"] for t, pkgs in targets if "utc-client" in pkgs or t["os"] == "openwrt"}
 utc_versions = {os_name: utc_version(os_name, os.environ["UTC_VERSION"]) for os_name in sorted(utc_targets)}
-component_versions = resolve_component_versions(workspace, version, gnb_ver)
+component_versions = resolve_component_versions(workspace, gnb_ver)
 if len(utc_versions) == 1:
     component_versions["utc-client"] = next(iter(utc_versions.values()))
 if not needs_gnb:
@@ -165,6 +166,7 @@ out_dir = Path(os.environ["OUT_DIR"]).resolve()
 key_file = Path(os.environ["KEY_FILE"]).resolve()
 agent_repo = workspace / "mynet_agent"
 if (version != LOCK["product_version"].removeprefix("v")
+        or version != component_versions["mynet-agent"]
         or component_versions["mynet-updater"] != LOCK["updater"]["version"]):
     sys.exit("Build versions differ from release-lock.json")
 check_source(agent_repo, "agent")
@@ -174,6 +176,7 @@ if any(t["os"] != "openwrt" and "mynet-agent" in pkgs for t, pkgs in targets):
     check_source(workspace / "mynet_xfer", "xfer")
     os.environ["XFER_SOURCE"] = str((workspace / "mynet_xfer").resolve())
     os.environ["XFER_COMMIT"] = LOCK["xfer"]["commit"]
+    os.environ["XFER_VERSION"] = LOCK["xfer"]["version"]
 if utc_targets:
     check_source(workspace / "mynet_utc", "utcd")
 package_v2 = agent_repo / "scripts/package-v2.sh"
@@ -195,11 +198,15 @@ for t, pkgs in targets:
             repo = gnb_repo
         if not repo.is_dir():
             sys.exit(f"✗ 缺少源码仓库: {repo}")
-        pout = out_dir / f"{t['os']}_{t['arch']}" / pkg
+        # One platform-independent GUI build ID is shared by every target.
+        if pkg == "mynet-gui" and "any_all/mynet-gui" in built_packages:
+            continue
+        cell = "any_all" if pkg == "mynet-gui" else f"{t['os']}_{t['arch']}"
+        pout = out_dir / cell / pkg
         if pout.exists():
             shutil.rmtree(pout)
         pout.parent.mkdir(parents=True, exist_ok=True)
-        pkg_ver = component_versions.get(pkg, version)
+        pkg_ver = component_versions[pkg]
         if pkg == "utc-client":
             pkg_ver = utc_versions[t["os"]]
         env = os.environ | {
@@ -259,6 +266,7 @@ summary = {
     "version": version,
     "channel": channel,
     "packages": built_packages,
+    "component_versions": component_versions,
     "openwrt_delegated_arches": sorted(set(openwrt_delegated)),
 }
 summary_path = out_dir / "platform-matrix-summary.json"

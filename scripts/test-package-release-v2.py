@@ -443,6 +443,8 @@ def main():
             text=True,
         )
         assert "mynet-agent=0.5.0-rc.16" in plat_plan, plat_plan
+        gui_version = json.loads((SCRIPT.parents[1] / "release-lock.json").read_text())["gui"]["version"]
+        assert f"mynet-gui={gui_version}" in plat_plan, plat_plan
         assert "mynet-updater=1.1.1" in plat_plan, plat_plan
         assert "gnb=1.7.1-beta" in plat_plan, plat_plan
         assert "utc-client=1.3.0-rc.18" in plat_plan, plat_plan

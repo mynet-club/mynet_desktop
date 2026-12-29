@@ -224,7 +224,14 @@ build_agent_for() {
       GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -tags embed -o "$_stage/mynetd${_ext}" ./cmd/mynetd
       GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "${_slim}${_ext}" ./cmd/mynetd
     fi
-    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet-updater${_ext}" ./cmd/mynet-updater
+    _upd=$(awk -F'"' '/^const UpdaterVersionV2 = / {print $2}' mynet/upgrade/generation_v2.go)
+    [ -n "$_upd" ] || { echo "Missing UpdaterVersionV2" >&2; exit 1; }
+    if [ "$PACKAGE_CHANNEL" = beta ]; then
+      [ "$_upd" = "$(jq -er .updater.version "$ROOT/release-lock.json")" ] ||
+        { echo "Updater version differs from release lock" >&2; exit 1; }
+    fi
+    _upd_flags="-s -w -X main.version=$_upd -X github.com/mynet-club/mynet_agent/shared/utils.AppVersion=$_upd"
+    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_upd_flags" -o "$_stage/mynet-updater${_ext}" ./cmd/mynet-updater
 
     if [ "$_plat" = "windows" ]; then
       GOOS=windows GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet_tray.exe" ./cmd/mynet_tray

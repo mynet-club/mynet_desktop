@@ -133,7 +133,7 @@ for tgt in matrix["targets"]:
         base_parts = ["mynet-cli", "openwrt", tgt["goarch"], f"sdk-{s}"]
         if abi:
             base_parts.append(abi)
-        native_file = f"luci-app-mynet-{version}-r{pkg_release}-sdk{s}-{tgt['native_arch']}.{smeta['native_ext']}"
+        native_file = f"luci-app-mynet-{LOCK['openwrt']['luci_version']}-r{pkg_release}-sdk{s}-{tgt['native_arch']}.{smeta['native_ext']}"
         tgz_file = f"{'_'.join(base_parts)}_v{version}.tgz"
         cells.append({
             "series": s,
@@ -195,6 +195,9 @@ ow = LOCK["openwrt"]
 if (lock["UTC_REF"] != LOCK["utcd"]["commit"] or pins["beta"] != LOCK["gnb_channels"]["beta"]
         or lock["GNB_REF"] != ow["gnb_source"] or lock["GNB_CHECKOUT"] != ow["gnb_checkout"]
         or lock["LUCI_VERSION"] != ow["luci_version"] or component_versions["mynet-agent"] != ow["agent_version"]
+        or lock["AGENT_V2_VERSION"] != component_versions["mynet-agent"]
+        or lock["UPDATER_VERSION"] != component_versions["mynet-updater"]
+        or lock["UTC_VERSION"] != component_versions["utc-client"]
         or component_versions["mynet-updater"] != LOCK["updater"]["version"]
         or version != LOCK["product_version"].removeprefix("v") or int(pkg_release) != ow["pkg_release"]):
     sys.exit("OpenWrt build inputs differ from release-lock.json")
@@ -359,6 +362,8 @@ fragment = {
     "version": version,
     "channel": channel,
     "pkg_release": int(pkg_release),
+    "luci_version": lock["LUCI_VERSION"],
+    "component_versions": component_versions,
     "packages": fragment_packages,
     "bundles": fragment_bundles,
     "skipped_missing_sdk": [

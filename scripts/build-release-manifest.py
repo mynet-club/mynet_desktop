@@ -95,6 +95,19 @@ def load_lock(lock_path: Path) -> dict:
                  or not COMMIT40_RE.fullmatch(beta.get("source", ""))):
         fail("GNB beta pin does not match the Desktop lock")
 
+    if beta:
+        for key in ("agent", "desktop", "tray", "updater", "gui", "utcd", "xfer"):
+            component = doc.get(key, {}).get("version")
+            if not isinstance(component, str) or not VERSION_RE.fullmatch("v" + component):
+                fail(f"release-lock.json {key}.version invalid")
+            if key in ("agent", "desktop", "tray") and "v" + component != prod_ver:
+                fail(f"{key} must use the native product version")
+        if not COMMIT40_RE.fullmatch(doc["xfer"].get("commit", "")):
+            fail("Invalid Xfer source pin")
+        ow = doc.get("openwrt", {})
+        if (not VERSION_RE.fullmatch("v" + ow.get("luci_version", ""))
+                or not isinstance(ow.get("pkg_release"), int) or ow["pkg_release"] < 1000):
+            fail("Invalid native LuCI version or revision")
     utcd = doc.get("utcd") or {}
     utcd_commit = utcd.get("commit", "")
     if not isinstance(utcd_commit, str) or not COMMIT40_RE.fullmatch(utcd_commit):
@@ -176,6 +189,10 @@ def cmd_generate(args: argparse.Namespace) -> None:
         if gnb_commit != beta["checkout"] or lock["gnb"]["version"] != beta["version"]:
             fail("GNB beta checkout or version mismatch")
         gnb_commit = beta["source"]
+    if beta and (version != lock["product_version"] or agent_commit != lock["agent"]["commit"]
+                 or gui_commit != lock["gui"]["commit"]):
+        fail("Release inputs differ from pinned product, Agent or GUI")
+    gui_version = lock["gui"].get("version", semver)
     utcd_commit = lock["utcd"]["commit"]
 
     gui_tree_sha = args.gui_tree_sha256 or (
@@ -215,6 +232,13 @@ def cmd_generate(args: argparse.Namespace) -> None:
             entry["executable_sha256"] = sha256_file(exe)
         desktop_platforms["darwin_arm64"] = entry
 
+    intel_pkg = stage / f"mynet_darwin_amd64_{version}.pkg"
+    if intel_pkg.is_file():
+        desktop_platforms["darwin_amd64"] = {
+            "installer_file": intel_pkg.name, "installer_sha256": sha256_file(intel_pkg),
+            "executable_relpath": "/Applications/MyNet Desktop.app/Contents/MacOS/mynet-desktop",
+        }
+
     win_exe = stage / f"mynet_windows_amd64_{version}.exe"
     if win_exe.is_file():
         entry = {
@@ -238,6 +262,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
     if agent_dist and agent_dist.is_dir():
         for plat_arch, ext in [
             ("darwin_arm64", ""),
+            ("darwin_amd64", ""),
             ("windows_amd64", ".exe"),
             ("linux_amd64", ""),
             ("linux_arm64", ""),
@@ -270,6 +295,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
     if gnb_dir and gnb_dir.is_dir():
         for plat_arch, sub, ext in [
             ("darwin_arm64", "bin/darwin_arm64", ""),
+            ("darwin_amd64", "bin/darwin_amd64", ""),
             ("windows_amd64", "bin/windows_amd64", ".exe"),
             ("linux_amd64", "bin/linux_amd64", ""),
             ("linux_arm64", "bin/linux_arm64", ""),
@@ -304,6 +330,9 @@ def cmd_generate(args: argparse.Namespace) -> None:
                 if actual_sha != expected_sha:
                     fail(f"utcd {plat_arch} sha256 ({actual_sha}) != release-lock.json ({expected_sha})")
         utc_platforms[plat_arch] = {"binary": bin_name, "sha256": actual_sha}
+        edge = lock["utcd"].get("edge_sha256", {}).get(plat_arch)
+        if edge:
+            utc_platforms[plat_arch]["edge_sha256"] = edge
 
     released_at = args.released_at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -315,10 +344,10 @@ def cmd_generate(args: argparse.Namespace) -> None:
         "released_at": released_at,
         "sources": {
             "desktop": {"commit": desktop_commit, "version": semver},
-            "agent": {"commit": agent_commit, "version": version},
-            "gui": {"commit": gui_commit, "gui_tree_sha256": gui_tree_sha},
+            "agent": {"commit": agent_commit, "version": semver},
+            "gui": {"commit": gui_commit, "version": gui_version, "gui_tree_sha256": gui_tree_sha},
             "gnb": {"commit": gnb_commit, "version": lock["gnb"]["version"]},
-            "utcd": {"commit": utcd_commit},
+            "utcd": {"commit": utcd_commit, "version": lock["utcd"].get("version", utcd_commit[:7])},
             "tips_kb": {"version": kb_version, "sha256": kb_sha},
         },
         "components": {
@@ -330,21 +359,21 @@ def cmd_generate(args: argparse.Namespace) -> None:
             },
             "agent": {
                 "version_mode": "product",
-                "version": version,
+                "version": semver,
                 "commit": agent_commit,
                 "delivery": "installer_bundle_and_archive",
                 "platforms": agent_platforms,
             },
             "embedded_gui": {
-                "version_mode": "product",
-                "version": version,
+                "version_mode": "semver",
+                "version": gui_version,
                 "commit": gui_commit,
                 "gui_tree_sha256": gui_tree_sha,
-                "delivery": "embedded_in_mynetd",
+                "delivery": "embedded_and_managed_gui",
             },
             "tray": {
                 "version_mode": "product",
-                "version": version,
+                "version": semver,
                 "desktop_delivery": "bundled_in_desktop_shell",
                 "lite_delivery": "mynet_tray_binary",
                 "lite_platforms": tray_platforms,
@@ -357,14 +386,15 @@ def cmd_generate(args: argparse.Namespace) -> None:
                 "platforms": gnb_platforms,
             },
             "utc": {
-                "version_mode": "commit",
-                "version": utcd_commit[:7],
+                "version_mode": "semver" if "version" in lock["utcd"] else "commit",
+                "version": lock["utcd"].get("version", utcd_commit[:7]),
                 "commit": utcd_commit,
                 "delivery": "installer_bundle_and_archive",
                 "platforms": utc_platforms,
             },
             "mcp": {
                 "version_mode": "derived_from_agent",
+                "version": semver,
                 "protocol_version": args.mcp_protocol_version,
                 "tools_digest": mcp_digest,
                 "agent_commit": agent_commit,
@@ -382,6 +412,25 @@ def cmd_generate(args: argparse.Namespace) -> None:
         },
     }
 
+    if beta:
+        manifest["sources"]["xfer"] = {key: lock["xfer"][key] for key in ("commit", "version")}
+        manifest["components"]["xfer"] = {
+            **manifest["sources"]["xfer"], "version_mode": "semver",
+            "delivery": "static_in_agent", "upgrade_with": "mynet-agent",
+        }
+        manifest["components"]["updater"] = {
+            "version": lock["updater"]["version"], "version_mode": "semver",
+            "commit": agent_commit, "delivery": "installer_bundle_and_archive",
+        }
+        # Other targets are release inputs, not files inside the desktop installer.
+        manifest["native_targets"] = {
+            "luci-app-mynet": {"version": lock["openwrt"]["luci_version"],
+                               "revision": lock["openwrt"]["pkg_release"],
+                               "commit": lock["openwrt"]["commit"]},
+            **{platform: {"version": lock[platform]["app_version"],
+                          "build": lock[platform]["build"], "commit": lock[platform]["commit"]}
+               for platform in ("android", "ios")},
+        }
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"

@@ -1,5 +1,6 @@
 """Offline consistency checks for the frozen main matrix."""
 import json
+import runpy
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,6 +13,52 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class FrozenInputsTest(unittest.TestCase):
+    def test_locked_packages_match_component_versions_and_sources(self):
+        validate = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_locked_package"]
+        def package(name, version, commit, os_name="linux"):
+            return dict(package=name, version=version, git_commit=commit, target={"os": os_name})
+
+        agent = LOCK["agent"]["commit"]
+        self.assertEqual(LOCK["product_version"], "v" + LOCK["agent"]["version"])
+        for key in ("desktop", "tray"):
+            self.assertEqual(LOCK[key]["version"], LOCK["agent"]["version"])
+        gui = package("mynet-gui", LOCK["gui"]["version"], LOCK["gui"]["commit"], "any")
+        gui["target"].update(arch="all", platform_independent=True)
+        validate(gui, LOCK)
+        with self.assertRaises(ValueError):
+            validate(dict(gui, version=LOCK["agent"]["version"]), LOCK)
+        desktop = package("mynet-agent", LOCK["agent"]["version"], agent)
+        desktop.update(sources={"mynet_xfer": LOCK["xfer"]["commit"], "mynet_gui": LOCK["gui"]["commit"]},
+                       provides={"xfer": {"version": LOCK["xfer"]["version"]}})
+        validate(desktop, LOCK)
+        with self.assertRaises(ValueError):
+            validate(dict(desktop, provides={}), LOCK)
+        validate(package("mynet-agent", LOCK["openwrt"]["agent_version"], agent, "openwrt"), LOCK)
+        validate(package("mynet-updater", LOCK["updater"]["version"], agent), LOCK)
+        with self.assertRaises(ValueError):
+            validate(package("mynet-updater", LOCK["agent"]["version"], agent), LOCK)
+        gnb = LOCK["gnb_channels"]["beta"]
+        validate(package("gnb", gnb["version"], gnb["source"]), LOCK)
+        with self.assertRaises(ValueError):
+            validate(package("gnb", gnb["version"], gnb["checkout"]), LOCK)
+
+    def test_manifest_uses_component_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            version = LOCK["product_version"]
+            (stage / f"mynet_darwin_amd64_{version}.pkg").write_bytes(b"fixture")
+            dest = stage / "release-manifest.json"
+            subprocess.run(["python3", str(ROOT / "scripts/build-release-manifest.py"), "generate",
+                            "--lock", str(ROOT / "release-lock.json"), "--version", version,
+                            "--stage", str(stage), "--channel", "beta", "--gui-tree-sha256", "a"*64,
+                            "--mcp-tools-digest", "b"*64, "--out", str(dest)], check=True)
+            doc = json.loads(dest.read_bytes())
+            self.assertEqual(doc["product_version"], version)
+            for key, field in (("gui", "embedded_gui"), ("agent", "agent"), ("updater", "updater"),
+                               ("xfer", "xfer"), ("utcd", "utc"), ("tray", "tray"), ("desktop", "desktop_shell")):
+                self.assertEqual(doc["components"][field]["version"], LOCK[key]["version"])
+            self.assertEqual(doc["native_targets"]["luci-app-mynet"]["revision"], LOCK["openwrt"]["pkg_release"])
+
     def test_independent_utc_versions(self):
         self.assertEqual(utc_version("darwin"), "1.3.0-rc.18")
         for os_name in ("linux", "windows", "openwrt"):
@@ -20,8 +67,19 @@ class FrozenInputsTest(unittest.TestCase):
             utc_version("darwin", "1.3.0-rc.17")
         with self.assertRaises(SystemExit):
             utc_version("linux", "2.0.0")
-        self.assertEqual(LOCK["utcd"]["commit"], "0a2ca2a8e517639021c34f9bc228dc1aeedc1d86")
+        self.assertRegex(LOCK["utcd"]["commit"], r"^[0-9a-f]{40}$")
         self.assertEqual(set(LOCK["utcd"]["sha256"]), set(LOCK["utcd"]["edge_sha256"]))
+
+    def test_mobile_components_fail_on_each_drift(self):
+        verify = runpy.run_path(str(ROOT / "scripts/verify-platform-pins.py"))["verify_mobile_components"]
+        for platform in ("ios", "android"):
+            components = LOCK[platform]["components"]
+            verify(platform, {"components": components})
+            for key in ("agent", "utc", "gnb", "gnb_protocol"):
+                with self.subTest(platform=platform, key=key), self.assertRaises(SystemExit):
+                    verify(platform, {"components": {**components, key: "0.0.0"}})
+            with self.assertRaises(SystemExit):
+                verify(platform, {})
 
     def test_shared_platform_pins(self):
         pin = LOCK["gnb_channels"]["beta"]

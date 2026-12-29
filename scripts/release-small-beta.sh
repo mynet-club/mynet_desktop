@@ -23,7 +23,7 @@ if [[ ${1:-} == --resume ]]; then
 else
   [[ $# == 1 || $# == 3 ]] || usage
   version=${1#v}
-  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+\.[0-9]+$ ]] || usage
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+(\.[0-9]+)?$ ]] || usage
   snapshot() {
     local repo=$1 ref=$2 sha
     sha=$(git -C "$root/$repo" rev-parse --verify "$ref^{commit}")
@@ -32,8 +32,15 @@ else
     git -C "$work/$repo" remote remove origin
     echo "$repo $sha"
   }
-  snapshot mynet_agent "${2:-HEAD}"
-  snapshot mynet_gui "${3:-HEAD}"
+  cp "$here/../release-lock.json" "$work/"
+  lock="$work/release-lock.json"
+  [[ "$version" == "$(jq -er .agent.version "$lock")" ]] || { echo "Agent version mismatch" >&2; exit 1; }
+  snapshot mynet_agent "${2:-$(jq -er .agent.commit "$lock")}"
+  snapshot mynet_gui "${3:-$(jq -er .gui.commit "$lock")}"
+  snapshot mynet_xfer "$(jq -er .xfer.commit "$lock")"
+  for repo in agent gui xfer; do
+    python3 -B "$here/frozen_inputs.py" "$repo" "$work/mynet_$repo"
+  done
   cp "$here"/{package-release-v2.py,sign-apple.py,sign-release.sh,build-small-beta.sh} "$work/"
   # shellcheck disable=SC2029
   remote=$(ssh "$host" "mktemp -d '$base/small-$version.XXXXXXXX'")
@@ -55,7 +62,7 @@ if [[ ${MYNET_LOCAL_PUBLISH:-0} == 1 ]]; then
   export PATH="/opt/homebrew/opt/openssl@3/bin:/usr/local/opt/openssl@3/bin:$PATH"
   rsync -az "$host:$stage/" "$work/stage/"
   rsync -az "$host:/opt/secrets/mynet-release-signing/ed25519.pub" "$work/"
-  args=(--stage "$work/stage" --ctl https://ctl.mynet.club --pub "$work/ed25519.pub")
+  args=(--lock "$here/../release-lock.json" --stage "$work/stage" --ctl https://ctl.mynet.club --pub "$work/ed25519.pub")
   CTL_TOKEN="$CTL_TOKEN" python3 "$here/package-release-v2.py" publish "${args[@]}"
   python3 "$here/package-release-v2.py" publish --verify-only "${args[@]}"
 else

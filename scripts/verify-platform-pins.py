@@ -14,6 +14,14 @@ def require(actual, expected, name):
         raise SystemExit(f"{name}: expected {expected}, got {actual}")
 
 
+def verify_mobile_components(system, inputs):
+    expected = {"agent": LOCK["agent"]["version"], "utc": LOCK["utcd"]["version"],
+                "gnb": LOCK["gnb_channels"]["beta"]["version"], "gnb_protocol": "1.7.0"}
+    for field, version in expected.items():
+        require(LOCK[system]["components"].get(field), version, system + " lock " + field)
+        require(inputs.get("components", {}).get(field), version, system + " component " + field)
+
+
 def verify(ws, utc_root):
     beta = LOCK["gnb_channels"]["beta"]
     for key in ("agent", "gui", "api", "ctl", "xfer", "utcd", "android", "ios", "openwrt"):
@@ -25,6 +33,7 @@ def verify(ws, utc_root):
         repo = ws / ("mynet_" + system)
         inputs = json.loads((repo / "release-inputs.json").read_text())
         app = LOCK[system]
+        verify_mobile_components(system, inputs)
         require(app["app_tag"], "v" + inputs["version"], system + " tag")
         require(app["app_version"], inputs["version"].split("-")[0] if system == "ios"
                 else inputs["version"], system + " version")
@@ -34,13 +43,21 @@ def verify(ws, utc_root):
         require((repo / "gnb.revision").read_text().strip(), source, system + " revision")
         require(app["components"]["gnb_revision"], source, system + " GNB")
         require(app["components"]["gnb"], version, system + " GNB version")
+    generation = (ws / "mynet_agent/mynet/upgrade/generation_v2.go").read_text()
+    updater = re.search(r'^const\s+UpdaterVersionV2\s*=\s*"([^"]+)"', generation, re.M)
+    require(updater.group(1) if updater else None, LOCK["updater"]["version"], "Updater")
+    for component in ("desktop", "tray", "agent"):
+        require(LOCK[component]["version"], LOCK["product_version"].removeprefix("v"), component)
     ow = dict(re.findall(r"^MYNET_(\w+):=(\S+)$",
                          (ws / "mynet_openwrt/versions.mk").read_text(), re.M))
     for key, value in {"GNB_REF": source, "GNB_CHECKOUT": beta["checkout"],
                        "GNB_VERSION": version, "AGENT_REF": LOCK["agent"]["commit"],
                        "UTC_REF": LOCK["utcd"]["commit"],
+                       "AGENT_V2_VERSION": LOCK["openwrt"]["agent_version"],
+                       "UPDATER_VERSION": LOCK["updater"]["version"],
+                       "UTC_VERSION": LOCK["utcd"]["platform_versions"].get("openwrt", LOCK["utcd"]["version"]),
                        "LUCI_VERSION": LOCK["openwrt"]["luci_version"]}.items():
-        require(ow[key], value, "OpenWrt " + key)
+        require(ow.get(key), value, "OpenWrt " + key)
     for file, pins in [
         ("mynet_api/tests/fixtures/sibling_baselines.txt", {"mynet_ctl": LOCK["ctl"]["commit"]}),
         ("mynet_utc/tests/fixtures/hub_v2/sibling_baselines.txt",

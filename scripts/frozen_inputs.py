@@ -22,6 +22,12 @@ def check_source(repo, key):
 
     if git("rev-parse", "HEAD") != expected or git("status", "--porcelain"):
         raise SystemExit(f"{repo} requires clean checkout {expected}")
+    if key == "xfer":
+        import tomllib
+        with (repo / "Cargo.toml").open("rb") as stream:
+            version = tomllib.load(stream)["workspace"]["package"]["version"]
+        if version != LOCK[key]["version"]:
+            raise SystemExit(f"Xfer {version} differs from the frozen component version")
 
 
 if __name__ == "__main__":

@@ -22,12 +22,12 @@ fi
 dir=$(ssh "$host" 'mktemp -d /opt/mynet-club/.publish-v2.XXXXXXXX')
 case "$dir" in /opt/mynet-club/.publish-v2.????????) ;; *) exit 1 ;; esac
 cleanup() {
-  ssh -n "$host" "rm -f '$dir/package-release-v2.py'; rmdir '$dir'" || :
+  ssh -n "$host" "rm -f '$dir/package-release-v2.py' '$dir/release-lock.json'; rmdir '$dir'" || :
 }
 trap cleanup EXIT
-rsync -az "$(dirname "$0")/package-release-v2.py" "$host:$dir/"
+rsync -az "$(dirname "$0")/package-release-v2.py" "$(dirname "$0")/../release-lock.json" "$host:$dir/"
 # Pass the token only via SSH stdin. The remote script and build tree never store it.
 printf '%s' "${CTL_TOKEN:-}" | ssh -o ServerAliveInterval=15 "$host" \
   "CTL_TOKEN=\$(cat) python3 '$dir/package-release-v2.py' publish ${flag:-} \
-   --stage '$stage' --ctl https://ctl.mynet.club \
+   --lock '$dir/release-lock.json' --stage '$stage' --ctl https://ctl.mynet.club \
    --pub /opt/secrets/mynet-release-signing/ed25519.pub"

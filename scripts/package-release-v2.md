@@ -4,10 +4,10 @@
 
 ## 一键发布桌面 beta 小包
 
-在本机 `mynet_desktop` 目录执行。下例发布 Agent 和 GUI 两个仓库当前 HEAD 的已提交内容，未提交修改不会进入构建。也可以在版本号后依次指定 Agent 和 GUI 的本地分支或提交。
+在本机 `mynet_desktop` 目录执行。下例按发行锁检出 Agent、GUI 和静态链接的 Xfer。指定的本地分支或提交也必须与锁一致。
 
 ```sh
-scripts/release-small-beta.sh 0.5.0-rc.16.14
+scripts/release-small-beta.sh "$(jq -er .agent.version release-lock.json)"
 ```
 
 使用环境中的 CTL_TOKEN 或由 CTL_TOKEN_FILE 指向的本地发布凭据。脚本从本机同步独立快照，在 100.20 上测试、打包、签名和上传，再校验 beta 索引及全部六个产物。目标包括 macOS 和 Linux 的 arm64、amd64，Windows amd64，以及通用 GUI。脚本仅查询本机更新计划，不安装更新，不推送 Git 分支或标签。
@@ -43,6 +43,12 @@ scripts/publish-v2-10020.sh verify "$STAGE"
 
 断线后用相同目录续发，已匹配的索引无需重复提交。需要重新打包时，使用新构建 ID 和新暂存目录，重新生成归档及签名。
 
+## 组件版本与在线更新
+
+产品版本使用 `product_version`，桌面壳和托盘随原生安装器更新，LuCI 使用自身版本和原生包修订号。Xfer 随 Agent 静态链接，构建和签名时同时校验其提交及 Cargo 版本。GUI 使用独立的 `gui.version`，平台矩阵只生成一份 `any_all/mynet-gui`，所有目标共用该构建 ID。不得取所有组件中的最大版本作为产品版本。
+
+全量在线升级时，将 `platform-matrix-summary.json` 的分包及 OpenWrt fragment 的分包按各自输出目录转换为相对计划的路径。每个分包在整个计划中只列一次。为每个产品提供原有签名索引与递增序号，保留撤销记录。先准备 `mynet-updater`，再登记 Agent、GUI、GNB、UTC 的独立索引。只更新 Agent 与 GUI 时才使用上方小包脚本。新包与安装器在 build、verify-stage 和 publish 时使用同一份冻结锁，旧索引内历史候选保留原版本。
+
 ## 构建计划
 
 单包索引发布可只提供 `packages` 和索引头。下面的计划同时生成 Linux CLI 安装器与离线介质。路径相对于计划文件。用实际产物里的 build ID 替换示例值。续发时增加 `sequence`，并在 `previous_indexes` 中提供当前已签名索引的本地副本及同名 `.sig`。
@@ -71,8 +77,9 @@ scripts/publish-v2-10020.sh verify "$STAGE"
 ```
 
 ```sh
-scripts/package-release-v2.py build --spec "$PLAN" --out "$STAGE" --key "$RELEASE_KEY_FILE"
-sh scripts/publish-ctl-release.sh --package-v2 --stage "$STAGE" --ctl "$CTL_URL" --pub "$RELEASE_PUBLIC_KEY_FILE"
+scripts/package-release-v2.py build --lock release-lock.json --spec "$PLAN" --out "$STAGE" --key "$RELEASE_KEY_FILE"
+scripts/package-release-v2.py verify-stage --lock release-lock.json --stage "$STAGE" --pub "$RELEASE_PUBLIC_KEY_FILE"
+sh scripts/publish-ctl-release.sh --package-v2 --lock release-lock.json --stage "$STAGE" --ctl "$CTL_URL" --pub "$RELEASE_PUBLIC_KEY_FILE"
 ```
 
 构建阶段验证签名包、候选和签名清单的绑定，输出新目录。网络中断时，使用同一个目录重跑 publish，保留原签名和归档字节。publish 从环境读取 `CTL_TOKEN`，先验签和预检远端，再上传并回读产物，随后登记产品索引，最后切换组合基线。组合安装器使用独立的 `/d/v2/{edition}/installers/` 下载路径，无须登记到旧客户端使用的发行表。Windows 和 macOS 原生安装器使用对应构建任务的产物，并在计划的 `bundle.installer` 指向文件。
@@ -103,7 +110,7 @@ sh scripts/build-v2-platform-matrix.sh --plan
 
 # 按平台/架构/分包过滤构建
 sh scripts/build-v2-platform-matrix.sh \
-  --version 0.5.0-rc.16 --channel beta --os linux --arch "amd64 arm64" \
+  --version "$(jq -er .product_version release-lock.json)" --channel beta --os linux --arch "amd64 arm64" \
   --packages "mynet-agent mynet-updater gnb utc-client" \
   --out /tmp/plat-rc16 --key "$RELEASE_KEY_FILE"
 ```
@@ -121,7 +128,7 @@ sh scripts/build-v2-openwrt-matrix.sh --plan --all
 # 构建 P0 矩阵（x86_64 / aarch64_generic / aarch64_cortex-a53），按 (series, goarch) 复用共享分包，
 # 按真实目标 SDK 生成原生 .ipk/.apk 并产出 openwrt-matrix-fragment.json
 sh scripts/build-v2-openwrt-matrix.sh \
-  --version 0.5.0-rc.16 --channel beta --series "23.05 24.10 25.12" \
+  --version "$(jq -er .product_version release-lock.json)" --channel beta --series "23.05 24.10 25.12" \
   --priority P0 --skip-missing-sdk --out /tmp/owrt-rc16 --key "$RELEASE_KEY_FILE"
 ```
 

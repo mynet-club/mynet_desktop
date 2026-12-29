@@ -66,6 +66,7 @@ fi
 [ -f "$SIGN_PUB" ] || { echo "✗ 缺少签名公钥: $SIGN_PUB" >&2; exit 1; }
 
 VER_BARE="${VERSION#v}"
+GUI_VER_BARE=$VER_BARE
 if [ -z "$CHANNEL" ]; then
   case "$VER_BARE" in
     *-*) CHANNEL="beta" ;;
@@ -98,6 +99,14 @@ AGENT_DIR=$(cd "$AGENT_DIR" && pwd)
 GUI_DIR=$(cd "$GUI_DIR" && pwd)
 GNB_BIN_DIR=$(cd "$GNB_BIN_DIR" && pwd)
 if [ "$CHANNEL" = beta ]; then
+  input_lock="$ROOT/release-lock.json"
+  [ "$VER_BARE" = "$(jq -er .agent.version "$input_lock")" ] &&
+    [ "$UPDATER_VER_BARE" = "$(jq -er .updater.version "$input_lock")" ] ||
+    { echo "Installer Agent or Updater version differs from release-lock.json" >&2; exit 1; }
+  GUI_VER_BARE=$(jq -er .gui.version "$input_lock")
+  XFER_COMMIT=$(jq -er .xfer.commit "$input_lock")
+  XFER_VERSION=$(jq -er .xfer.version "$input_lock")
+  export XFER_COMMIT XFER_VERSION
   python3 -B "$SCRIPT_DIR/frozen_inputs.py" agent "$AGENT_DIR"
   python3 -B "$SCRIPT_DIR/frozen_inputs.py" gui "$GUI_DIR"
   python3 -B "$SCRIPT_DIR/gnb_build_record.py" verify "$GNB_BIN_DIR" "$OS" "$ARCH" "$GNB_COMMIT" "$AGENT_DIR" "$GUI_DIR"
@@ -201,7 +210,7 @@ fi
 # Managed installations serve GUI assets from the active generation.
 sh "$AGENT_DIR/scripts/prepare-gui.sh" "$GUI_DIR/dist/spa" "$WORK/payload-gui/gui"
 "$WORK/mynet-pack" \
-  -package mynet-gui -version "$VER_BARE" -build-id "$(gen_build_id)" -commit "$GUI_COMMIT" \
+  -package mynet-gui -version "$GUI_VER_BARE" -build-id "$(gen_build_id)" -commit "$GUI_COMMIT" \
   -os "$OS" -arch "$ARCH" -channel "$CHANNEL" \
   -payload "$WORK/payload-gui" -out "$WORK/out-gui" -key-file "$SIGN_KEY"
 
@@ -241,7 +250,9 @@ cp "$WORK/out-updater/pkg${ARC_EXT}.sig" "$OUT_DIR/mynet-updater${ARC_EXT}.sig"
 cp "$WORK/out-gnb/pkg${ARC_EXT}"         "$OUT_DIR/gnb${ARC_EXT}"
 cp "$WORK/out-gnb/pkg${ARC_EXT}.sig"     "$OUT_DIR/gnb${ARC_EXT}.sig"
 
-python3 "$ROOT/scripts/package-release-v2.py" check-payload \
+set --
+if [ "$CHANNEL" = beta ]; then set -- --lock "$input_lock"; fi
+python3 "$ROOT/scripts/package-release-v2.py" check-payload "$@" \
   --directory "$OUT_DIR" --pub "$SIGN_PUB" --os "$OS" --arch "$ARCH"
 
 echo "✓ [v2-pkg] 已生成并通过验签: $OUT_DIR (${OS}/${ARCH})" >&2

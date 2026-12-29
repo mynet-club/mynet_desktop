@@ -146,7 +146,39 @@ def read_signed(path, domain, verify):
     return json.loads(raw)
 
 
-def read_package(directory, verify):
+def check_locked_package(manifest, lock):
+    """Check newly built packages. Prior signed index history has its own pins."""
+    name, target = manifest["package"], manifest["target"]
+    platform = target["os"]
+    agent = lock["agent"]
+    utc = lock["utcd"]
+    gnb = lock["gnb_channels"]["beta"]
+    ow = lock["openwrt"]
+    versions = {
+        "mynet-agent": (ow["agent_version"] if platform == "openwrt" else agent["version"], agent["commit"]),
+        "mynet-updater": (lock["updater"]["version"], agent["commit"]),
+        "mynet-gui": (lock["gui"]["version"], lock["gui"]["commit"]),
+        "gnb": (gnb["version"], gnb["source"]),
+        "utc-client": (utc.get("platform_versions", {}).get(platform, utc["version"]), utc["commit"]),
+        "mynet-tray": (lock["tray"]["version"], agent["commit"]),
+        "mynet-desktop": (lock["desktop"]["version"], None),
+        "luci-app-mynet": (ow["luci_version"], ow["commit"]),
+    }
+    version, commit = versions[name]
+    require(manifest["version"] == version and (commit is None or manifest["git_commit"] == commit),
+            f"{name} version or source does not match release lock")
+    if name == "mynet-gui":
+        require(target.get("platform_independent") is True and platform == "any" and target["arch"] == "all",
+                "GUI must be a shared any/all package")
+    if name == "mynet-agent" and platform != "openwrt":
+        sources = manifest.get("sources", {})
+        require(sources.get("mynet_gui") == lock["gui"]["commit"]
+                and sources.get("mynet_xfer") == lock["xfer"]["commit"]
+                and manifest["provides"].get("xfer", {}).get("version") == lock["xfer"]["version"],
+                "Embedded GUI or static Xfer does not match release lock")
+
+
+def read_package(directory, verify, lock=None):
     candidate = json.loads((directory / "candidate.json").read_bytes())
     raw = (directory / "MANIFEST.json").read_bytes()
     manifest = json.loads(raw)
@@ -175,6 +207,9 @@ def read_package(directory, verify):
             require(tar.extractfile("MANIFEST.json").read() == raw
                     and tar.extractfile("MANIFEST.json.sig").read().decode().strip() == signature,
                     f"Archive manifest differs from staging files for {build}")
+    if lock is not None:
+        require(candidate["channel"] == "beta", "Frozen inputs require Beta")
+        check_locked_package(manifest, lock)
     return product, candidate, archive
 
 
@@ -443,7 +478,7 @@ def build(args):
         packages, grouped = {}, defaultdict(list)
         for value in plan["packages"]:
             directory = base / value
-            product, candidate, archive = read_package(directory, sign)
+            product, candidate, archive = read_package(directory, sign, args.lock)
             build_id = candidate["build_id"]
             require(candidate["channel"] == plan["channel"], f"Wrong channel for {build_id}")
             require((product, build_id) not in packages, f"Duplicate build {build_id}")
@@ -508,7 +543,7 @@ def build(args):
                 "bundles": bundle_summaries,
             }
             (stage / "release-stage.json").write_bytes(json_bytes(stage_meta))
-        stage_entries(stage, sign)
+        stage_entries(stage, sign, args.lock)
         stage.rename(output)
 
 
@@ -590,14 +625,14 @@ def verify_readback(client, endpoint, query, path):
             f"{endpoint}: signature readback mismatch")
 
 
-def stage_entries(stage, verify):
+def stage_entries(stage, verify, lock=None):
     all_items = {}
     indexes = []
     for path in sorted((stage / "indexes").glob("*.json")):
         index = read_signed(path, INDEX, verify)
         indexes.append((path, index))
     for directory in sorted((stage / "packages").glob("*/*")):
-        product, candidate, archive = read_package(directory, verify)
+        product, candidate, archive = read_package(directory, verify, lock)
         require(directory == stage / "packages" / product / candidate["build_id"], "Wrong staging package path")
         require(any(index["package"] == product and candidate in index["candidates"] for _, index in indexes),
                 "Staged package is absent from signed indexes")
@@ -616,6 +651,9 @@ def stage_entries(stage, verify):
     seen_installers = set()
     for bpath in bundle_paths:
         bundle = read_signed(bpath, BUNDLE, verify)
+        if lock is not None:
+            require(bundle["channel"] == "beta" and bundle["release_version"] == lock["product_version"].removeprefix("v"),
+                    "Bundle release version must match product version")
         updater_ver = bundle["recommended"]["mynet-updater"]["version"]
         for group in ("recommended", "optional_packages"):
             for product, ref in bundle.get(group, {}).items():
@@ -651,7 +689,7 @@ def publish(args):
     pub = decode_key(args.pub.read_text())
     stage = args.stage.resolve()
     with tempfile.TemporaryDirectory(prefix="mynet-pu09-publish-") as directory, signing(public_key=pub) as (_, verify):
-        indexes, packages, bundles, installers = stage_entries(stage, verify)
+        indexes, packages, bundles, installers = stage_entries(stage, verify, args.lock)
         client = CTL(args.ctl, token, Path(directory))
         index_jobs = []
         for path, doc in indexes:
@@ -723,6 +761,8 @@ def publish(args):
             require(check_download(client, item["url"], artifact), "Installer readback failed")
             check_installer_signature(item, artifact)
 
+        # Offer the updater before components that may depend on its new capabilities.
+        index_jobs.sort(key=lambda job: job[1]["package"] != "mynet-updater")
         for path, doc, index_query, readback in index_jobs:
             for candidate in doc["candidates"]:
                 if (doc["package"], candidate["build_id"]) not in packages:
@@ -770,8 +810,13 @@ def check_payload(args):
             require(target.get("platform_independent") is True or
                     (target.get("os"), target.get("arch")) == (args.os, args.arch),
                     f"Wrong target for {name}")
+            if args.lock is not None:
+                check_locked_package(doc, args.lock)
             seen.add(name)
-    missing = {"mynet-agent", "gnb", "mynet-updater"} - seen
+    required = {"mynet-agent", "gnb", "mynet-updater"}
+    if args.lock is not None and args.os in ("darwin", "windows"):
+        required.update({"utc-client", "mynet-gui"})
+    missing = required - seen
     require(not missing, f"Missing signed packages: {sorted(missing)}")
 
 
@@ -795,13 +840,18 @@ def main():
     vstage = commands.add_parser("verify-stage")
     vstage.add_argument("--stage", type=Path, required=True)
     vstage.add_argument("--pub", type=Path, required=True)
+    for command in (builder, publisher, check, vstage):
+        command.add_argument("--lock", type=Path, help="Check new Beta package versions and source revisions")
     args = parser.parse_args()
     def verify_stage_cmd(a):
         pub = decode_key(a.pub.read_text())
         with signing(public_key=pub) as (_, verify):
-            indexes, pkgs, bundles, installers = stage_entries(a.stage.resolve(), verify)
+            indexes, pkgs, bundles, installers = stage_entries(a.stage.resolve(), verify, a.lock)
             print(f"OK: verified {len(indexes)} indexes, {len(pkgs)} packages, {len(bundles)} bundles, {len(installers)} installers")
     try:
+        if args.lock is not None:
+            args.lock = json.loads(args.lock.read_bytes())
+            require(isinstance(args.lock, dict) and args.lock.get("schema") == 2, "Invalid release lock")
         {"build": build, "publish": publish, "check-payload": check_payload, "verify-stage": verify_stage_cmd}[args.command](args)
     except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         parser.exit(1, f"Release failed: {exc}\n")

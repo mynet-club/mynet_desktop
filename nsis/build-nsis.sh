@@ -130,7 +130,14 @@ if [ "$REQUIRE_V2" = "1" ] || [ -n "$V2_PACKAGES_DIR" ]; then
     exit 1
   fi
   V2_PACKAGES_DIR=$(cd "$V2_PACKAGES_DIR" && pwd)
-  python3 "$ROOT/scripts/package-release-v2.py" check-payload --directory "$V2_PACKAGES_DIR" \
+  set --
+  case "$VERSION" in
+    *-rc.*|*-beta*)
+      [ "${VERSION#v}" = "$(jq -er '.product_version | ltrimstr("v")' "$ROOT/release-lock.json")" ] ||
+        { echo "Native installer version differs from release lock" >&2; exit 1; }
+      set -- --lock "$ROOT/release-lock.json" ;;
+  esac
+  python3 "$ROOT/scripts/package-release-v2.py" check-payload "$@" --directory "$V2_PACKAGES_DIR" \
     --pub "${MYNET_SIGN_PUB:-/opt/secrets/mynet-release-signing/ed25519.pub}" --os windows --arch "$arch" || exit 1
 elif [ -n "$UPDATER_EXE" ] && [ -f "$UPDATER_EXE" ]; then
   UPDATER_EXE="$(cd "$(dirname "$UPDATER_EXE")" && pwd)/$(basename "$UPDATER_EXE")"
