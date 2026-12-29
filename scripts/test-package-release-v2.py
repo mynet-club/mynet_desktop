@@ -430,7 +430,7 @@ def main():
             "mynet_agent/mynet/upgrade/generation_v2.go": 'const UpdaterVersionV2 = "1.1.1"',
             "mynet_gnb/version": "1.6.9",
             "mynet_openwrt/versions.mk": (
-                "MYNET_AGENT_VERSION:=0.5.1\nMYNET_GNB_VERSION:=1.7.1-beta\n"
+                "MYNET_AGENT_VERSION:=0.5.1\nMYNET_GNB_VERSION:=1.7.0-beta-rc.1\n"
                 f"MYNET_GNB_REF:={'a'*40}\nMYNET_GNB_CHECKOUT:={'b'*40}"
             ),
             "mynet_utc/VERSION": "1.3.0",
@@ -446,21 +446,21 @@ def main():
         gui_version = json.loads((SCRIPT.parents[1] / "release-lock.json").read_text())["gui"]["version"]
         assert f"mynet-gui={gui_version}" in plat_plan, plat_plan
         assert "mynet-updater=1.1.1" in plat_plan, plat_plan
-        assert "gnb=1.7.1-beta" in plat_plan, plat_plan
+        assert "gnb=1.7.0-beta-rc.1" in plat_plan, plat_plan
         assert "utc-client=1.3.0-rc.18" in plat_plan, plat_plan
         assert "'darwin': '1.3.0-rc.18'" in plat_plan, plat_plan
         owrt_plan = subprocess.check_output(
             ["sh", str(SCRIPT.with_name("build-v2-openwrt-matrix.sh")), "--plan", "--workspace", str(workspace), "--version", "0.5.0-rc.16"],
             text=True,
         )
-        assert "mynet-updater=1.1.1" in owrt_plan and "gnb=1.7.1-beta" in owrt_plan, owrt_plan
+        assert "mynet-updater=1.1.1" in owrt_plan and "gnb=1.7.0-beta-rc.1" in owrt_plan, owrt_plan
 
         for matrix in ("build-v2-platform-matrix.sh", "build-v2-openwrt-matrix.sh"):
             command = ["sh", str(SCRIPT.with_name(matrix)), "--plan", "--workspace", str(workspace)]
             stable = subprocess.run(command + ["--channel", "stable"], text=True, capture_output=True)
             assert stable.returncode and "GNB stable requires" in stable.stderr, stable
-            for channel, wrong in (("stable", "1.7.0.1"), ("stable", "1.7.1-beta"),
-                                   ("beta", "1.7.0.1"), ("beta", "1.7.0.1-beta"), ("beta", "1.6.9")):
+            for channel, wrong in (("stable", "1.7.0.1"), ("stable", "1.7.0-beta-rc.1"),
+                                   ("beta", "1.7.1-beta"), ("beta", "1.7.0.1"), ("beta", "1.7.0.1-beta"), ("beta", "1.6.9")):
                 result = subprocess.run(command + ["--channel", channel, "--gnb-version", wrong],
                                         capture_output=True, text=True)
                 assert result.returncode and f"GNB {channel} requires" in result.stderr, result
