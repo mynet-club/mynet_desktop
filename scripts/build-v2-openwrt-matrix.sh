@@ -28,7 +28,7 @@ PRIORITY_FILTER="P0"
 OUT_DIR=""
 KEY_FILE=""
 SDK_ROOT="${SDK_ROOT:-/opt/openwrt-sdk}"
-PKG_RELEASE="${MYNET_PKG_RELEASE:-$(date -u +%y%m%d%H)$(($(date -u +%-M) / 10))}"
+PKG_RELEASE="${MYNET_PKG_RELEASE:-$(jq -er .openwrt.pkg_release "$SCRIPT_DIR/../release-lock.json")}"
 PLAN_ONLY=0
 SKIP_MISSING_SDK=0
 
@@ -69,7 +69,7 @@ if [ "$PLAN_ONLY" = "0" ]; then
   [ -n "$OUT_DIR" ] || { echo "✗ 必须指定 --out 输出目录" >&2; exit 1; }
   [ -n "$KEY_FILE" ] && [ -f "$KEY_FILE" ] || { echo "✗ 必须指定有效签名私钥 --key" >&2; exit 1; }
 else
-  VERSION="${VERSION:-0.5.0-rc.16}"
+  VERSION="${VERSION:-$(jq -er .product_version "$SCRIPT_DIR/../release-lock.json")}"
 fi
 VERSION="${VERSION#v}"
 
@@ -97,6 +97,7 @@ import tarfile
 
 sys.path.insert(0, str(Path(os.environ["MATRIX_JSON"]).parent))
 from gnb_channels import resolve
+from frozen_inputs import LOCK, check_source, utc_version
 
 matrix = json.loads(Path(os.environ["MATRIX_JSON"]).read_text(encoding="utf-8"))
 version = os.environ["VERSION"]
@@ -161,7 +162,6 @@ gen_go = (workspace / "mynet_agent/mynet/upgrade/generation_v2.go").read_text(en
 m_upd = re.search(r'^const\s+UpdaterVersionV2\s*=\s*"([^"]+)"', gen_go, re.M)
 if not m_upd:
     sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
-utc_base = (workspace / "mynet_utc/VERSION").read_text(encoding="utf-8").strip()
 prerelease = "-" + version.split("-", 1)[1] if "-" in version else ""
 lock = dict(re.findall(r"^MYNET_(\w+):=(\S+)$", (workspace / "mynet_openwrt/versions.mk").read_text(), re.M))
 pins = {"beta": {"repo": "mynet_gnb_integration", "version": lock["GNB_VERSION"],
@@ -171,7 +171,7 @@ component_versions = {
     "mynet-agent": lock["AGENT_VERSION"] + prerelease,
     "mynet-updater": os.environ.get("UPDATER_VERSION", "").lstrip("v") or m_upd.group(1),
     "gnb": gnb_ver,
-    "utc-client": os.environ.get("UTC_VERSION", "").lstrip("v") or (utc_base + prerelease),
+    "utc-client": utc_version("openwrt", os.environ["UTC_VERSION"]),
 }
 
 if plan_only:
@@ -191,6 +191,15 @@ key_file = Path(os.environ["KEY_FILE"]).resolve()
 agent_repo = workspace / "mynet_agent"
 utc_repo = workspace / "mynet_utc"
 openwrt_repo = workspace / "mynet_openwrt"
+ow = LOCK["openwrt"]
+if (lock["GNB_REF"] != ow["gnb_source"] or lock["GNB_CHECKOUT"] != ow["gnb_checkout"]
+        or lock["LUCI_VERSION"] != ow["luci_version"] or component_versions["mynet-agent"] != ow["agent_version"]
+        or component_versions["mynet-updater"] != LOCK["updater"]["version"]
+        or version != LOCK["product_version"].removeprefix("v") or int(pkg_release) != ow["pkg_release"]):
+    sys.exit("OpenWrt build inputs differ from release-lock.json")
+check_source(utc_repo, "utcd")
+check_source(agent_repo, "agent")
+check_source(openwrt_repo, "openwrt")
 if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=agent_repo, text=True).strip() != lock["AGENT_REF"]:
     sys.exit("OpenWrt Agent checkout mismatch")
 for r in (agent_repo, gnb_repo, utc_repo, openwrt_repo):

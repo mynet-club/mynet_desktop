@@ -80,7 +80,7 @@ if [ "$CHANNEL" = beta ]; then
   GNB_COMMIT=${pin#* }
 else
   GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb}
-  GNB_VERSION=${GNB_VERSION:-$(jq -er '.gnb.version' "$ROOT/release-lock.json")}
+  GNB_VERSION=${GNB_VERSION:-$(jq -er '(.legacy_gnb // .gnb).version' "$ROOT/release-lock.json")}
   case "${GNB_VERSION#v}" in 1.6.9|1.6.9.*) ;; *) echo "Inactive GNB channel/version" >&2; exit 1 ;; esac
   GNB_COMMIT=$(git -C "$GNB_DIR_SRC" rev-parse HEAD)
 fi
@@ -202,8 +202,9 @@ sh "$AGENT_DIR/scripts/prepare-gui.sh" "$GUI_DIR/dist/spa" "$WORK/payload-gui/gu
 # Use the exact signed UTC inputs pinned by the release build.
 lock=${UTC_LOCK_FILE:-$ROOT/release-lock.json}
 utc_commit=$(jq -er '.utcd.commit' "$lock")
-utc_version=$(jq -er '.utcd.version' "$lock")
-utc_dir="${UTC_BIN_ROOT:-/opt/mynet-club/artifacts/utcd/$utc_commit}/${OS}_${ARCH}"
+utc_version=$(jq -er --arg os "$OS" '.utcd.platform_versions[$os] // .utcd.version' "$lock")
+utc_set=$(jq -r '.utcd.artifact_set // empty' "$lock")
+utc_dir="${UTC_BIN_ROOT:-/opt/mynet-club/artifacts/utcd/$utc_commit${utc_set:+/$utc_set}}/${OS}_${ARCH}"
 mkdir -p "$WORK/payload-utc/bin"
 for name in utcd utc-edge; do
   field=sha256

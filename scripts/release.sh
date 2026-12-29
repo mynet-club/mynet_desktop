@@ -100,9 +100,9 @@ if [ "$PACKAGE_CHANNEL" = beta ]; then
 else
   GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb}
   GNB_LOCK_FILE="${GNB_LOCK_FILE:-$ROOT/release-lock.json}"
-  GNB_LOCK_VERSION=$(jq -er '.gnb.version' "$GNB_LOCK_FILE")
+  GNB_LOCK_VERSION=$(jq -er '(.legacy_gnb // .gnb).version' "$GNB_LOCK_FILE")
   GNB_VERSION=${GNB_VERSION:-$GNB_LOCK_VERSION}
-  GNB_ACTUAL_FULL_COMMIT=$(jq -er '.gnb.ref' "$GNB_LOCK_FILE")
+  GNB_ACTUAL_FULL_COMMIT=$(jq -er '(.legacy_gnb // .gnb).ref' "$GNB_LOCK_FILE")
   case "$GNB_VERSION" in 1.6.9|1.6.9.*) ;; *) echo "Only historical GNB rollback is available" >&2; exit 1 ;; esac
   [ "$GNB_VERSION" = "$GNB_LOCK_VERSION" ] && [ "$(git -C "$GNB_DIR_SRC" rev-parse HEAD)" = "$GNB_ACTUAL_FULL_COMMIT" ] ||
     { echo "Historical GNB checkout does not match release-lock.json" >&2; exit 1; }

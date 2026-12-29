@@ -59,7 +59,7 @@ if [ "$PLAN_ONLY" = "0" ]; then
   [ -n "$OUT_DIR" ] || { echo "✗ 必须指定 --out 输出目录" >&2; exit 1; }
   [ -n "$KEY_FILE" ] && [ -f "$KEY_FILE" ] || { echo "✗ 必须指定有效签名私钥 --key" >&2; exit 1; }
 else
-  VERSION="${VERSION:-0.5.0-rc.16}"
+  VERSION="${VERSION:-$(jq -er .product_version "$SCRIPT_DIR/../release-lock.json")}"
 fi
 VERSION="${VERSION#v}"
 
@@ -77,6 +77,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(os.environ["MATRIX_JSON"]).parent))
 from gnb_channels import resolve
+from frozen_inputs import LOCK, check_source, utc_version
 
 matrix = json.loads(Path(os.environ["MATRIX_JSON"]).read_text(encoding="utf-8"))
 script_dir = Path(os.environ["SCRIPT_DIR"])
@@ -90,9 +91,7 @@ def resolve_component_versions(ws: Path, bundle_ver: str, gnb_ver: str) -> dict:
     if not m:
         sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
     updater_ver = os.environ.get("UPDATER_VERSION", "").lstrip("v") or m.group(1)
-    utc_base = (ws / "mynet_utc/VERSION").read_text(encoding="utf-8").strip()
-    prerelease = "-" + bundle_ver.split("-", 1)[1] if "-" in bundle_ver else ""
-    utc_ver = os.environ.get("UTC_VERSION", "").lstrip("v") or (utc_base + prerelease)
+    utc_ver = utc_version("linux")
     return {
         "mynet-agent": bundle_ver,
         "mynet-updater": updater_ver,
@@ -130,7 +129,11 @@ needs_gnb = any(t["os"] == "openwrt" or "gnb" in pkgs for t, pkgs in targets)
 gnb_ver = ""
 if needs_gnb:
     gnb_repo, gnb_ver, gnb_source = resolve(workspace, channel, os.environ["GNB_VERSION"], plan_only)
+utc_targets = {t["os"] for t, pkgs in targets if "utc-client" in pkgs or t["os"] == "openwrt"}
+utc_versions = {os_name: utc_version(os_name, os.environ["UTC_VERSION"]) for os_name in sorted(utc_targets)}
 component_versions = resolve_component_versions(workspace, version, gnb_ver)
+if len(utc_versions) == 1:
+    component_versions["utc-client"] = next(iter(utc_versions.values()))
 if not needs_gnb:
     component_versions.pop("gnb")
 
@@ -138,6 +141,8 @@ def tool_status(name: str) -> str:
     return "OK" if shutil.which(name) else "MISSING"
 
 if plan_only:
+    if utc_versions:
+        print("UTC targets:", utc_versions)
     cv = ", ".join(f"{k}={v}" for k, v in component_versions.items())
     print(f"MyNet 全平台 AMD64/ARM64 构建矩阵计划 (bundle={version}, channel={channel}, components: {cv})")
     print("-" * 110)
@@ -159,6 +164,18 @@ if plan_only:
 out_dir = Path(os.environ["OUT_DIR"]).resolve()
 key_file = Path(os.environ["KEY_FILE"]).resolve()
 agent_repo = workspace / "mynet_agent"
+if (version != LOCK["product_version"].removeprefix("v")
+        or component_versions["mynet-updater"] != LOCK["updater"]["version"]):
+    sys.exit("Build versions differ from release-lock.json")
+check_source(agent_repo, "agent")
+if any(t["os"] != "openwrt" and {"mynet-agent", "mynet-gui"}.intersection(pkgs) for t, pkgs in targets):
+    check_source(workspace / "mynet_gui", "gui")
+if any(t["os"] != "openwrt" and "mynet-agent" in pkgs for t, pkgs in targets):
+    check_source(workspace / "mynet_xfer", "xfer")
+    os.environ["XFER_SOURCE"] = str((workspace / "mynet_xfer").resolve())
+    os.environ["XFER_COMMIT"] = LOCK["xfer"]["commit"]
+if utc_targets:
+    check_source(workspace / "mynet_utc", "utcd")
 package_v2 = agent_repo / "scripts/package-v2.sh"
 if not package_v2.is_file():
     sys.exit(f"✗ 缺少打包脚本: {package_v2}")
@@ -183,6 +200,8 @@ for t, pkgs in targets:
             shutil.rmtree(pout)
         pout.parent.mkdir(parents=True, exist_ok=True)
         pkg_ver = component_versions.get(pkg, version)
+        if pkg == "utc-client":
+            pkg_ver = utc_versions[t["os"]]
         env = os.environ | {
             "VERSION": pkg_ver,
             "PACKAGE_PLATFORM": t["os"],
@@ -192,6 +211,8 @@ for t, pkgs in targets:
             "PACKAGE_OUTPUT": str(pout),
             "PACKAGE_KEY_FILE": str(key_file),
         }
+        if pkg == "mynet-agent":
+            env["GUI_SOURCE"] = str((workspace / "mynet_gui").resolve())
         if needs_gnb and pkg == "mynet-agent":
             env["GNB_BASELINE"] = f"{gnb_ver}-{gnb_source[:7]}"
         if pkg == "gnb" and t["os"] == "darwin" and os.getenv("MYNET_GNB_TEST_ADHOC") == "1":
@@ -228,7 +249,10 @@ if openwrt_delegated:
         "--key", str(key_file),
     ]
     print(f"+ (delegate) {' '.join(cmd)}", flush=True)
-    subprocess.run(cmd, env=os.environ.copy(), check=True)
+    child_env = os.environ.copy()
+    if child_env.get("MYNET_OPENWRT_GNB_ROOT"):
+        child_env["MYNET_GNB_ROOT"] = child_env["MYNET_OPENWRT_GNB_ROOT"]
+    subprocess.run(cmd, env=child_env, check=True)
 
 summary = {
     "schema": 1,

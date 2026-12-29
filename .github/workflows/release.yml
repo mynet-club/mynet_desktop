@@ -213,6 +213,7 @@ jobs:
           repository: ${{ env.GNB_REPO }}
           ref: ${{ steps.r.outputs.gnb_ref }}
           path: mynet_gnb
+          fetch-depth: 0
 
       - name: Fetch and verify pinned tips-kb.json baseline
         env:
@@ -288,10 +289,12 @@ jobs:
           if [ "$TARGETS" != linux ]; then
             utc_commit=$(jq -er '.utcd.commit' release-lock.json)
             [[ "$utc_commit" =~ ^[a-f0-9]{40}$ ]]
-            export UTC_BIN_ROOT="$UTC_ARTIFACTS/$utc_commit"
+            utc_set=$(jq -r '.utcd.artifact_set // empty' release-lock.json)
+            export UTC_BIN_ROOT="$UTC_ARTIFACTS/$utc_commit${utc_set:+/$utc_set}"
             unset UTC_DIR
             export UTC_LOCK_FILE="$PWD/release-lock.json"
           fi
+          export GNB_DIR_SRC="$GITHUB_WORKSPACE/mynet_gnb"
           REQUIRE_V2=1 PACKAGE_CHANNEL="$CHANNEL" GNB_LOCK_STRICT=1 sh scripts/release.sh --target "$TARGETS" --version "$VER" --skip-gui
 
       - name: Stage versioned artifacts, sign updaters & generate signed release-manifest.json
@@ -389,6 +392,7 @@ jobs:
             WIN_EXE_OPT="$GITHUB_WORKSPACE/mynet_desktop/app/src-tauri/target/x86_64-pc-windows-msvc/release/mynet-desktop.exe"
           fi
           UTC_COMMIT=$(jq -er '.utcd.commit' "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json")
+          UTC_SET=$(jq -r '.utcd.artifact_set // empty' "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json")
           python3 mynet_desktop/scripts/build-release-manifest.py generate \
             --lock "$GITHUB_WORKSPACE/mynet_desktop/release-lock.json" \
             --stage "$STAGE" \
@@ -400,7 +404,7 @@ jobs:
             --agent-dir "$GITHUB_WORKSPACE/mynet_agent" \
             --gui-dir "$GITHUB_WORKSPACE/mynet_gui" \
             --gnb-dir "$GITHUB_WORKSPACE/mynet_gnb" \
-            --utc-root "$UTC_ARTIFACTS/$UTC_COMMIT" \
+            --utc-root "$UTC_ARTIFACTS/$UTC_COMMIT${UTC_SET:+/$UTC_SET}" \
             --gui-dist "$GITHUB_WORKSPACE/mynet_gui/dist/spa" \
             ${APP_OPT:+--darwin-app "$APP_OPT"} \
             ${WIN_EXE_OPT:+--windows-exe "$WIN_EXE_OPT"} \

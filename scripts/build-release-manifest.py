@@ -90,6 +90,11 @@ def load_lock(lock_path: Path) -> dict:
     if gnb.get("commit") and not gnb_ref.startswith(str(gnb["commit"])):
         fail(f"release-lock.json gnb.commit ({gnb['commit']}) does not match gnb.ref ({gnb_ref})")
 
+    beta = doc.get("gnb_channels", {}).get("beta")
+    if beta and (gnb_ref != beta.get("checkout") or gnb["version"] != beta.get("version")
+                 or not COMMIT40_RE.fullmatch(beta.get("source", ""))):
+        fail("GNB beta pin does not match the Desktop lock")
+
     utcd = doc.get("utcd") or {}
     utcd_commit = utcd.get("commit", "")
     if not isinstance(utcd_commit, str) or not COMMIT40_RE.fullmatch(utcd_commit):
@@ -166,6 +171,11 @@ def cmd_generate(args: argparse.Namespace) -> None:
     agent_commit = args.agent_commit or (git_head(Path(args.agent_dir)) if args.agent_dir else lock["agent"]["commit"])
     gui_commit = args.gui_commit or (git_head(Path(args.gui_dir)) if args.gui_dir else lock["gui"]["commit"])
     gnb_commit = args.gnb_commit or (git_head(Path(args.gnb_dir)) if args.gnb_dir else lock["gnb"]["ref"])
+    beta = lock.get("gnb_channels", {}).get("beta")
+    if args.channel == "beta" and beta:
+        if gnb_commit != beta["checkout"] or lock["gnb"]["version"] != beta["version"]:
+            fail("GNB beta checkout or version mismatch")
+        gnb_commit = beta["source"]
     utcd_commit = lock["utcd"]["commit"]
 
     gui_tree_sha = args.gui_tree_sha256 or (
@@ -282,6 +292,13 @@ def cmd_generate(args: argparse.Namespace) -> None:
         actual_sha = expected_sha
         if utc_root:
             cand = utc_root / plat_arch / bin_name
+            if not cand.is_file() and lock["utcd"].get("artifact_set"):
+                fail(f"missing locked UTC binary: {cand}")
+            edge_sha = lock["utcd"].get("edge_sha256", {}).get(plat_arch)
+            if edge_sha:
+                edge = cand.with_name(bin_name.replace("utcd", "utc-edge"))
+                if not edge.is_file() or sha256_file(edge) != edge_sha:
+                    fail(f"utc-edge {plat_arch} does not match release-lock.json")
             if cand.is_file():
                 actual_sha = sha256_file(cand)
                 if actual_sha != expected_sha:

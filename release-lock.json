@@ -1,16 +1,16 @@
 {
   "schema": 2,
-  "product_version": "v0.5.0-rc.15",
+  "product_version": "v0.5.0-rc.23",
   "agent": {
-    "commit": "6377bc7624babeaa8f6362a3f0aeb8d188d82561"
+    "commit": "1572302b43605280b23eef8dfafe009457eb8aee"
   },
   "gui": {
-    "commit": "3702ea5223afedae628133484c933057b99f6f5b"
+    "commit": "165a26f101700032e889a95d781c7aa57f9edc55"
   },
   "gnb": {
-    "version": "1.6.9",
-    "ref": "9dd71bccaceb539b1ea863cdfc3fdc99bdcd8b0c",
-    "commit": "9dd71bc"
+    "version": "1.7.0-beta",
+    "ref": "d6bac5ccf1f2eae1262eca01f5ff765ddbfe13af",
+    "commit": "d6bac5c"
   },
   "gnb_channels": {
     "beta": {
@@ -24,17 +24,54 @@
     "commit": "a9d1be42385159b4ca3988a07576b555e690a81b",
     "version": "1.3.0-rc.17",
     "sha256": {
-      "darwin_arm64": "33d74903e964ab4286f24630193fd66ddf0c55e75323eb04bd96f5475c155c9d",
-      "windows_amd64": "c1fedd0e169020dd8d10605b7507f9fdde2a2efee4917dc73adffeac41d0de99"
+      "darwin_arm64": "a71d5cf602b6c3d53864f8fbdfdc2227c767ba030b96e674f65a25c5fdae1ced",
+      "windows_amd64": "c1fedd0e169020dd8d10605b7507f9fdde2a2efee4917dc73adffeac41d0de99",
+      "darwin_amd64": "24d05c4afab19220b8f478549525bb23de29183aa773a24d6a04d7c99e3f4947"
     },
     "edge_sha256": {
-      "darwin_arm64": "723b3e6d787e80586fcc0ee2520e7ffe7519d4ceb9839d05da165d17a7394c22",
-      "windows_amd64": "de5ff53fa61471a746b573c4b1e924186851aed939d470505f965953bbecd9f2"
-    }
+      "darwin_arm64": "60443e64a62f7aff1093538cc7558dc8a8476a0b570adf8e9dc2fc62d160001d",
+      "windows_amd64": "de5ff53fa61471a746b573c4b1e924186851aed939d470505f965953bbecd9f2",
+      "darwin_amd64": "a3f691e2d92cf2b733028f2dd9b5eb68415aa5a9d475ffa71075a3565a02c527"
+    },
+    "platform_versions": {
+      "darwin": "1.3.0-rc.17.1"
+    },
+    "artifact_set": "desktop-rc23"
   },
   "tips_kb": {
     "version": "v20261229.2",
     "sha256": "2ab53e20f2c45bfcd2463022afb10c7dcd3fdc90098d85cf06e20057faa0b0f2",
     "source_path": "/d/kb/tips-kb.json"
+  },
+  "legacy_gnb": {
+    "version": "1.6.9",
+    "ref": "9dd71bccaceb539b1ea863cdfc3fdc99bdcd8b0c",
+    "commit": "9dd71bc"
+  },
+  "openwrt": {
+    "commit": "1c1aac3e4fe3c49e3cdf0201135bb7e79800c27c",
+    "luci_version": "2.2.3",
+    "pkg_release": 261229012,
+    "agent_version": "0.5.1-rc.23",
+    "gnb_checkout": "98ec5d73b58b91dcd6e3f369773c6385ce193d6f",
+    "gnb_source": "c3a7cc7406c556af451de9b1e70c2cd1d4bf961f"
+  },
+  "api": {
+    "commit": "c11f5418e94abc00cf32c134d7cacde91d1fe4a9"
+  },
+  "ctl": {
+    "commit": "ed3c4d1a7a30ac357892d905441a9731843e71dd"
+  },
+  "ios": {
+    "commit": "c42242c62e1ef026af948feb50cb4ad0c3aa8423"
+  },
+  "android": {
+    "commit": "6b67a4ce984e9b6db69880b950bbe27e79b362b4"
+  },
+  "updater": {
+    "version": "1.1.5"
+  },
+  "xfer": {
+    "commit": "3c47b2512b1345f92b04fae46c017c40b3d9fedd"
   }
 }
