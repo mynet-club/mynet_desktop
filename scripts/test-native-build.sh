@@ -22,7 +22,11 @@ case "$1" in
     *) exit 2 ;;
 esac
 MOCK
-chmod +x "$tmp/go" "$tmp/codesign"
+cat > "$tmp/file" <<'MOCK'
+#!/bin/sh
+echo "PE32+ executable (${SUBSYSTEM:-GUI}) x86-64, for MS Windows"
+MOCK
+chmod +x "$tmp/file" "$tmp/go" "$tmp/codesign"
 test_app() { sh "$root/macos/check-app-signature.sh" "$tmp/Demo.app"; }
 mkdir -p "$tmp/Demo.app/Contents/_CodeSignature"
 touch "$CALLS.ok"
@@ -38,6 +42,13 @@ test -f "$CALLS.ok"
 for platform in darwin windows; do
     for version in v0.5.0-rc.24 0.5.0-rc.24; do
         sh "$root/scripts/build-tray.sh" "$platform" amd64 "$tmp/out" "$version" '-s -w'
-        grep -F "$platform amd64 build -ldflags -s -w -X main.version=0.5.0-rc.24 " "$CALLS" >/dev/null
+        extra=''
+        if [ "$platform" = windows ]; then extra=' -H=windowsgui'; fi
+        grep -F "$platform amd64 build -ldflags -s -w$extra -X main.version=0.5.0-rc.24 " "$CALLS" >/dev/null
     done
 done
+
+if SUBSYSTEM=console sh "$root/scripts/build-tray.sh" windows amd64 "$tmp/out" "$version" 2>/dev/null; then
+    echo "accepted a console tray" >&2
+    exit 1
+fi
