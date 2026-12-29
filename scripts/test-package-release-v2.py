@@ -430,7 +430,7 @@ def main():
             "mynet_agent/mynet/upgrade/generation_v2.go": 'const UpdaterVersionV2 = "1.1.1"',
             "mynet_gnb/version": "1.6.9",
             "mynet_openwrt/versions.mk": (
-                "MYNET_AGENT_VERSION:=0.5.1\nMYNET_GNB_VERSION:=1.7.0-beta-rc.1\n"
+                "MYNET_AGENT_VERSION:=0.5.1\nMYNET_GNB_SCOPE:=public-beta\nMYNET_GNB_VERSION:=1.7.0-beta-rc.1\n"
                 f"MYNET_GNB_REF:={'a'*40}\nMYNET_GNB_CHECKOUT:={'b'*40}"
             ),
             "mynet_utc/VERSION": "1.3.0",

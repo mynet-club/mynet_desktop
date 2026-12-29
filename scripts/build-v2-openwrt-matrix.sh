@@ -165,7 +165,7 @@ if not m_upd:
 prerelease = "-" + version.split("-", 1)[1] if "-" in version else ""
 lock = dict(re.findall(r"^MYNET_(\w+):=(\S+)$", (workspace / "mynet_openwrt/versions.mk").read_text(), re.M))
 pins = {"beta": {"repo": "mynet_gnb_main", "version": lock["GNB_VERSION"],
-                 "source": lock["GNB_REF"], "checkout": lock["GNB_CHECKOUT"]}}
+                 "scope": lock["GNB_SCOPE"], "source": lock["GNB_REF"], "checkout": lock["GNB_CHECKOUT"]}}
 gnb_repo, gnb_ver, gnb_source = resolve(workspace, channel, os.environ["GNB_VERSION"], plan_only, pins=pins)
 component_versions = {
     "mynet-agent": lock["AGENT_VERSION"] + prerelease,
