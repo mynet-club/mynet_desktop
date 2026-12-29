@@ -21,15 +21,15 @@
     }
   },
   "utcd": {
-    "commit": "5bebfaeefbab387476098e9e80b77bd9ea58fe74",
-    "version": "1.3.0-rc.15",
+    "commit": "a9d1be42385159b4ca3988a07576b555e690a81b",
+    "version": "1.3.0-rc.17",
     "sha256": {
-      "darwin_arm64": "3c130b95ab53cd55a427725ef79017c8e0c5124e91a21a3363f2f6c9f4fed029",
-      "windows_amd64": "e4aaba9ffb9ca151107ba28ba742adc5c8a25a66424b1339d812499e6498e3ae"
+      "darwin_arm64": "33d74903e964ab4286f24630193fd66ddf0c55e75323eb04bd96f5475c155c9d",
+      "windows_amd64": "c1fedd0e169020dd8d10605b7507f9fdde2a2efee4917dc73adffeac41d0de99"
     },
     "edge_sha256": {
-      "darwin_arm64": "da7c9abfd8aa6521bf0492766b99899d837ae6fd017bcc94c23a5441528f30f5",
-      "windows_amd64": "bc21b781db39ca904da9513d188b2920aa77f75bbc0229a3ff51e4d2293b5328"
+      "darwin_arm64": "723b3e6d787e80586fcc0ee2520e7ffe7519d4ceb9839d05da165d17a7394c22",
+      "windows_amd64": "de5ff53fa61471a746b573c4b1e924186851aed939d470505f965953bbecd9f2"
     }
   },
   "tips_kb": {
