@@ -13,6 +13,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class FrozenInputsTest(unittest.TestCase):
+    def test_public_beta_gate(self):
+        import base64
+        import copy
+        check = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_public_beta"]
+        pub = base64.b64decode("dIvXqA8X8o5i27n5UVAQ9fox5ma0o0T3K4rzVwOnPis=")
+        beta = [(None, {"channel": "beta"})]
+        check(LOCK, pub, beta)
+        for field in ("scope", "source", "checkout", "version"):
+            lock = copy.deepcopy(LOCK)
+            lock["gnb_channels"]["beta"][field] = "internal"
+            with self.assertRaises(ValueError):
+                check(lock, pub, beta)
+        with self.assertRaises(ValueError):
+            check(LOCK, bytes(32), beta)
+        with self.assertRaises(ValueError):
+            check(LOCK, pub, beta + [(None, {"channel": "stable"})])
+
     def test_locked_packages_match_component_versions_and_sources(self):
         validate = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_locked_package"]
         def package(name, version, commit, os_name="linux"):

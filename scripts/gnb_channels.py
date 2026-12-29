@@ -17,7 +17,7 @@ def resolve(workspace, channel, requested, plan, *, pins=None):
     version, source = pin["version"], pin["source"]
     if not all(re.fullmatch("[0-9a-f]{40}", pin[k]) for k in ("checkout", "source")):
         raise SystemExit("GNB checkout and source require full commit IDs")
-    if version != "1.7.0-beta-rc.1":
+    if version != "1.7.0-beta-rc.1" or pin.get("scope") != "public-beta":
         raise SystemExit("Expected GNB 1.7.0-beta-rc.1")
     if requested and requested.removeprefix("v") != version:
         raise SystemExit(f"GNB {channel} requires {version}, got {requested}")
@@ -36,7 +36,7 @@ def resolve(workspace, channel, requested, plan, *, pins=None):
         raise SystemExit(f"GNB {channel} requires checkout {pin['checkout']} in {repo}")
     if read("git", "status", "--porcelain", "--untracked-files=no"):
         raise SystemExit(f"GNB checkout has pending changes: {repo}")
-    for key, expected in (("release_source_commit", source), ("publish", "internal"),
+    for key, expected in (("release_source_commit", source), ("publish", "public-beta"),
                           ("src_version", version)):
         if read("sh", "scripts/release-sources.sh", "require", channel, key) != expected:
             raise SystemExit(f"GNB {channel} lock mismatch: {key}")

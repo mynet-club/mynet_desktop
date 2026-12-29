@@ -683,6 +683,15 @@ def stage_entries(stage, verify, lock=None):
     return indexes, all_items, bundles, installer_entries
 
 
+def check_public_beta(lock, pub, indexes):
+    require(lock and lock.get("gnb_channels", {}).get("beta") == {'repo': 'mynet_gnb_main', 'version': '1.7.0-beta-rc.1', 'checkout': '6a2e3101b50ce7f81082f67a5e59e7eafb99d4dd', 'source': 'c11b574c173a075c2ac7828d0e30724f925dfc0d', 'scope': 'public-beta'},
+            "Public beta requires the approved GNB checkout and source")
+    require(pub == base64.b64decode("dIvXqA8X8o5i27n5UVAQ9fox5ma0o0T3K4rzVwOnPis="),
+            "Untrusted release public key")
+    require(indexes and all(doc.get("channel") == "beta" for _, doc in indexes),
+            "Only beta indexes are authorized")
+
+
 def publish(args):
     token = "" if args.verify_only else os.environ.get("CTL_TOKEN", "")
     require(args.verify_only or token and "\n" not in token and "\r" not in token, "Set CTL_TOKEN in the environment")
@@ -690,6 +699,8 @@ def publish(args):
     stage = args.stage.resolve()
     with tempfile.TemporaryDirectory(prefix="mynet-pu09-publish-") as directory, signing(public_key=pub) as (_, verify):
         indexes, packages, bundles, installers = stage_entries(stage, verify, args.lock)
+        if urlsplit(args.ctl).hostname not in ("127.0.0.1", "::1", "localhost"):
+            check_public_beta(args.lock, pub, indexes)
         client = CTL(args.ctl, token, Path(directory))
         index_jobs = []
         for path, doc in indexes:

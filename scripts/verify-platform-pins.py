@@ -34,6 +34,8 @@ def verify(ws, utc_root):
         inputs = json.loads((repo / "release-inputs.json").read_text())
         app = LOCK[system]
         verify_mobile_components(system, inputs)
+        require(inputs.get("gnb_checkout"), beta["checkout"], system + " GNB approval")
+        require(inputs.get("gnb_scope"), "public-beta", system + " GNB scope")
         require(app["app_tag"], "v" + inputs["version"], system + " tag")
         require(app["app_version"], inputs["version"].split("-")[0] if system == "ios"
                 else inputs["version"], system + " version")
@@ -50,7 +52,7 @@ def verify(ws, utc_root):
         require(LOCK[component]["version"], LOCK["product_version"].removeprefix("v"), component)
     ow = dict(re.findall(r"^MYNET_(\w+):=(\S+)$",
                          (ws / "mynet_openwrt/versions.mk").read_text(), re.M))
-    for key, value in {"GNB_REF": source, "GNB_CHECKOUT": beta["checkout"],
+    for key, value in {"GNB_SCOPE": "public-beta", "GNB_REF": source, "GNB_CHECKOUT": beta["checkout"],
                        "GNB_VERSION": version, "AGENT_REF": LOCK["agent"]["commit"],
                        "UTC_REF": LOCK["utcd"]["commit"],
                        "AGENT_V2_VERSION": LOCK["openwrt"]["agent_version"],
