@@ -160,13 +160,20 @@ def check_locked_package(manifest, lock):
         "mynet-gui": (lock["gui"]["version"], lock["gui"]["commit"]),
         "gnb": (gnb["version"], gnb["source"]),
         "utc-client": (utc.get("platform_versions", {}).get(platform, utc["version"]), utc["commit"]),
-        "mynet-tray": (lock["tray"]["version"], agent["commit"]),
-        "mynet-desktop": (lock["desktop"]["version"], None),
+        "mynet-tray": (lock["tray"]["version"], lock["tray"].get("commit", agent["commit"])),
+        "mynet-desktop": (lock["desktop"]["version"], lock["desktop"].get("commit")),
         "luci-app-mynet": (ow["luci_version"], ow["commit"]),
     }
     version, commit = versions[name]
     require(manifest["version"] == version and (commit is None or manifest["git_commit"] == commit),
             f"{name} version or source does not match release lock")
+    if name in ("mynet-desktop", "mynet-tray") and lock[name[6:]].get("delivery") == "online_shell":
+        expected = {"meta/shell-identity.json", "shell/binary"}
+        if platform == "darwin":
+            expected.update({"shell/icon", "shell/seal", "shell/info"})
+        require(platform in ("windows", "darwin") and commit and
+                manifest["install"]["min_updater_version"] == "1.1.8" and
+                set(manifest["files"]) == expected, "Missing or invalid online shell payload")
     if name == "mynet-gui":
         require(target.get("platform_independent") is True and platform == "any" and target["arch"] == "all",
                 "GUI must be a shared any/all package")

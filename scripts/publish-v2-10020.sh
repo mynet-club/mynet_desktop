@@ -7,6 +7,12 @@ case "${1:-}" in
   *) echo "usage: $0 verify|publish <remote-stage-directory>" >&2; exit 2 ;;
 esac
 stage=${2:-}
+lock="$(dirname "$0")/../release-lock.json"
+case "${3:-}" in
+  "") ;;
+  updater-1.1.8) lock="$(dirname "$0")/../releases/updater-1.1.8/release-lock.json" ;;
+  *) echo "Unknown release lock" >&2; exit 2 ;;
+esac
 case "$stage" in
   *[!A-Za-z0-9_./-]*|*/../*|*/..) echo "Invalid stage path" >&2; exit 2 ;;
   /opt/mynet-club/artifacts/*) ;;
@@ -25,7 +31,7 @@ cleanup() {
   ssh -n "$host" "rm -f '$dir/package-release-v2.py' '$dir/release-lock.json'; rmdir '$dir'" || :
 }
 trap cleanup EXIT
-rsync -az "$(dirname "$0")/package-release-v2.py" "$(dirname "$0")/../release-lock.json" "$host:$dir/"
+rsync -az "$(dirname "$0")/package-release-v2.py" "$lock" "$host:$dir/"
 # Pass the token only via SSH stdin. The remote script and build tree never store it.
 printf '%s' "${CTL_TOKEN:-}" | ssh -o ServerAliveInterval=15 "$host" \
   "CTL_TOKEN=\$(cat) python3 '$dir/package-release-v2.py' publish ${flag:-} \

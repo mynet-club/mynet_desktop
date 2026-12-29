@@ -13,6 +13,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class FrozenInputsTest(unittest.TestCase):
+    def test_online_shell_is_not_identity_only(self):
+        lock = json.loads((ROOT / "releases/updater-1.1.8/release-lock.json").read_bytes())
+        validate = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_locked_package"]
+        for key in ("desktop", "tray"):
+            row = dict(package="mynet-" + key, target=dict(os="darwin"), version=lock[key]["version"],
+                       git_commit=lock[key]["commit"], install={"min_updater_version": "1.1.8"},
+                       files=dict.fromkeys(["meta/shell-identity.json", "shell/binary", "shell/icon", "shell/info", "shell/seal"], "a"*64))
+            validate(row, lock)
+            with self.assertRaises(ValueError):
+                validate(dict(row, files={"meta/shell-identity.json": "a"*64}), lock)
+
     def test_public_beta_gate(self):
         import base64
         import copy
