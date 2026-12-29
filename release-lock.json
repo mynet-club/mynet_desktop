@@ -60,20 +60,26 @@
     "commit": "c11f5418e94abc00cf32c134d7cacde91d1fe4a9"
   },
   "ctl": {
-    "commit": "a41a3c76d30048ca7753c23192c66806e002c83d"
+    "commit": "e67d12cba6b5a59ac1e70bc92e3e8862f985edae"
   },
   "ios": {
     "product": "mynet",
     "platform": "ios",
     "app_tag": "v1.7.0-beta",
-    "components": {"gnb": "1.7.0-beta"},
+    "app_version": "1.7.0",
+    "build": 26,
+    "sha256": "afc94d36668813c454290ba3650813f714ddae5029b901560271d53de7acb70f",
+    "components": {"gnb": "Dev 1.7.0", "gnb_revision": "feb157b5397575d8cfb28f37cf12f5b64ab21c9e", "gnb_protocol": "1.7.0"},
     "commit": "c42242c62e1ef026af948feb50cb4ad0c3aa8423"
   },
   "android": {
     "product": "mynet",
     "platform": "android",
     "app_tag": "v1.7.0-beta",
-    "components": {"gnb": "1.7.0-beta"},
+    "app_version": "1.7.0-beta",
+    "build": 10774,
+    "sha256": "fd23ac9dceaad141086d19b3e54acbd230c20511945e94e737b86ec837ab7520",
+    "components": {"gnb": "Dev 1.7.0", "gnb_revision": "feb157b5397575d8cfb28f37cf12f5b64ab21c9e", "gnb_protocol": "1.7.0"},
     "commit": "6b67a4ce984e9b6db69880b950bbe27e79b362b4"
   },
   "updater": {

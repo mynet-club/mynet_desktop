@@ -15,12 +15,12 @@ Updater 使用 Agent main 的 1.1.5。已有可兼容的 1.1.6 在原地升级�
 
 ## MyNet 移动应用
 
-| 平台 | 应用 Git 标签 | 提交 | 内置 GNB | 后续登记文件名 |
-| --- | --- | --- | --- | --- |
-| Android arm64 | v1.7.0-beta | 6b67a4c | 1.7.0-beta | mynet_android_arm64_v<应用版本>.apk |
-| iOS arm64 | v1.7.0-beta | c42242c | 1.7.0-beta | mynet_ios_arm64_v<应用版本>.ipa |
+| 平台 | 应用版本 | 构建号 | 应用提交 | 内置 GNB | 协议 |
+| --- | --- | --- | --- | --- | --- |
+| [Android arm64](https://github.com/mynet-club/mynet_android/releases/tag/v1.7.0-beta) | 1.7.0-beta | 10774 | 6b67a4c | Dev 1.7.0 | 1.7.0 |
+| [iOS arm64](https://github.com/mynet-club/mynet_ios/releases/tag/v1.7.0-beta) | 1.7.0 | 26 | c42242c | Dev 1.7.0 | 1.7.0 |
 
-两个历史应用标签恰好与组件同号。登记前独立核对原签名包的 versionName/versionCode 或 CFBundleShortVersionString/CFBundleVersion、渠道、分发权限与 SHA-256。不能凭 GNB 版本补造应用记录。iOS 受限分发包不得公开上传。移动应用按平台单独升级，GNB 库归组件管理，静态链接或签名包中的库变更需随应用重新构建签名。未核验的历史包暂不回填 CTL。
+两端发布标签均为 v1.7.0-beta，应用标识均为 club.mynet.gnb。原 APK、IPA 的 SHA-256 均匹配 GitHub 发布附件，见发行锁。Android 用 aapt 和 apksigner 核验，iOS 用 codesign 校验主应用和 PacketTunnel，二者版本及构建号一致。iOS 使用开发签名，限描述文件登记设备。两端 gnb.revision 均为 feb157b，libgnb.so 和 PacketTunnel 的版本字符串与该提交一致。历史登记仅引用原发布页，不改变下载渠道和更新推荐。
 
 ## 复核入口
 
