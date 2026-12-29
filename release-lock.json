@@ -60,12 +60,20 @@
     "commit": "c11f5418e94abc00cf32c134d7cacde91d1fe4a9"
   },
   "ctl": {
-    "commit": "ed3c4d1a7a30ac357892d905441a9731843e71dd"
+    "commit": "a41a3c76d30048ca7753c23192c66806e002c83d"
   },
   "ios": {
+    "product": "mynet",
+    "platform": "ios",
+    "app_tag": "v1.7.0-beta",
+    "components": {"gnb": "1.7.0-beta"},
     "commit": "c42242c62e1ef026af948feb50cb4ad0c3aa8423"
   },
   "android": {
+    "product": "mynet",
+    "platform": "android",
+    "app_tag": "v1.7.0-beta",
+    "components": {"gnb": "1.7.0-beta"},
     "commit": "6b67a4ce984e9b6db69880b950bbe27e79b362b4"
   },
   "updater": {

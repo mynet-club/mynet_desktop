@@ -1,6 +1,6 @@
 # MyNet 0.5.0-rc.23 Beta 测试基线
 
-2026-12-29 冻结。完整提交和桌面 UTC 二进制摘要见 [release-lock.json](../release-lock.json)。本轮仅测试。Android 和 iOS 由移动端独立发行，锁中记录盘点时的 main，不能据此推断商店包的准确提交。
+2026-12-29 冻结。完整提交和桌面 UTC 二进制摘要见 [release-lock.json](../release-lock.json)。本轮仅测试。Android 和 iOS 均归入 MyNet。锁中保留已发布的应用标签及对应提交，打包脚本后续变更不追溯到旧包。
 
 | 产品 | 系统与架构 | Agent | GNB 1.7.0-beta 源码 | UTC 1.3.0 |
 | --- | --- | --- | --- | --- |
@@ -12,6 +12,15 @@
 | LuCI 2.2.3-r261229012 | OpenWrt 23.05、24.10、25.12，各 amd64、arm64 | 0.5.1-rc.23 | c3a7cc7 | rc.17 |
 
 Updater 使用 Agent main 的 1.1.5。已有可兼容的 1.1.6 在原地升级时保留。UTC 均来自 a9d1be4。Windows 托管 UTC 和 UTC V2 不在范围内。Xfer 小包构建沿用 main 历史提交 3c47b25，排除后续照片备份改动。
+
+## MyNet 移动应用
+
+| 平台 | 应用 Git 标签 | 提交 | 内置 GNB | 后续登记文件名 |
+| --- | --- | --- | --- | --- |
+| Android arm64 | v1.7.0-beta | 6b67a4c | 1.7.0-beta | mynet_android_arm64_v<应用版本>.apk |
+| iOS arm64 | v1.7.0-beta | c42242c | 1.7.0-beta | mynet_ios_arm64_v<应用版本>.ipa |
+
+两个历史应用标签恰好与组件同号。登记前独立核对原签名包的 versionName/versionCode 或 CFBundleShortVersionString/CFBundleVersion、渠道、分发权限与 SHA-256。不能凭 GNB 版本补造应用记录。iOS 受限分发包不得公开上传。移动应用按平台单独升级，GNB 库归组件管理，静态链接或签名包中的库变更需随应用重新构建签名。未核验的历史包暂不回填 CTL。
 
 ## 复核入口
 
