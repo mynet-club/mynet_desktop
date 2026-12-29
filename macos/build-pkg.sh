@@ -162,12 +162,8 @@ fi
 
 if [ -n "$DESKTOP_APP" ]; then
   cp -R "$DESKTOP_APP" "$PAYLOAD/Applications/MyNet Desktop.app"
-  # Tauri 2.13 只给可执行文件 linker 签名，不生成 bundle 的 _CodeSignature；
-  # 直接进 pkg 会得到 "code has no resources but signature indicates they must be present"。
-  # 本地分发统一补一次 ad-hoc 签名（有 Developer ID 时可在 CI 覆盖成正式签名）。
   if command -v codesign >/dev/null 2>&1; then
-    codesign --force --deep --sign - "$PAYLOAD/Applications/MyNet Desktop.app" >/dev/null 2>&1 \
-      || echo "⚠ ad-hoc 签名失败：安装后仍需手动 codesign（不影响文件落地）" >&2
+    sh "$ROOT/macos/check-app-signature.sh" "$PAYLOAD/Applications/MyNet Desktop.app"
   fi
 else
   if [ -f "$AGENT_DIST/mynet_tray" ]; then

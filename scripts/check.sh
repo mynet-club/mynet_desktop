@@ -546,6 +546,11 @@ lint_release_workflow() {
 }
 
 test_release_publish() {
+  if sh "$ROOT/scripts/test-native-build.sh"; then
+    ok "托盘版本注入和 macOS 已签名应用保护"
+  else
+    bad "托盘版本注入或 macOS 应用签名保护失败"
+  fi
   echo "▸ test · CTL 发布一致性与验签离线行为测试（D01–D06 + Manifest Schema 2）"
   if sh "$ROOT/scripts/test-release-publish.sh" && LC_ALL=C sh "$ROOT/scripts/test-release-publish.sh"; then
     ok "D01–D06 离线发布行为测试全部通过"

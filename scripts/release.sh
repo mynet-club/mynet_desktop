@@ -233,17 +233,10 @@ build_agent_for() {
     _upd_flags="-s -w -X main.version=$_upd -X github.com/mynet-club/mynet_agent/shared/utils.AppVersion=$_upd"
     GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_upd_flags" -o "$_stage/mynet-updater${_ext}" ./cmd/mynet-updater
 
-    if [ "$_plat" = "windows" ]; then
-      GOOS=windows GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet_tray.exe" ./cmd/mynet_tray
-    elif [ "$_plat" = "darwin" ]; then
-      _cc="${DARWIN_ARM64_CC:-oa64-clang}"
-      [ "$_arch" = "amd64" ] && _cc="${DARWIN_AMD64_CC:-o64-clang}"
-      if [ "$(uname -s)" = "Darwin" ]; then
-        GOOS=darwin GOARCH="$_arch" CGO_ENABLED=1 go build -ldflags "$_agent_flags" -o "$_stage/mynet_tray" ./cmd/mynet_tray
-      elif command -v "$_cc" >/dev/null 2>&1; then
-        GOOS=darwin GOARCH="$_arch" CGO_ENABLED=1 CC="$_cc" go build -ldflags "$_agent_flags" -o "$_stage/mynet_tray" ./cmd/mynet_tray
-      fi
-    fi
+    case "$_plat" in
+      windows|darwin)
+        sh "$SCRIPT_DIR/build-tray.sh" "$_plat" "$_arch" "$_stage/mynet_tray${_ext}" "$VERSION" "$_agent_flags" ;;
+    esac
 
     _gui_spa="$GUI_DIR/dist/spa"
     [ -d "$_gui_spa" ] || _gui_spa="$GUI_DIR/dist"
