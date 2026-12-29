@@ -32,6 +32,10 @@ jobs:
               cfg_path = pathlib.Path('.github/linux-cli-beta.json')
           release = json.loads(cfg_path.read_bytes())
           version = release['version']
+          if os.environ.get('GITHUB_REF') == 'refs/heads/main':
+              lock = json.loads(pathlib.Path('release-lock.json').read_bytes())
+              if ('v' + version, release.get('channel')) != (lock['product_version'], 'beta'):
+                  raise SystemExit('Beta descriptor differs from the frozen main release')
           if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+', version):
               raise SystemExit('Invalid RC')
           stage = pathlib.Path('/opt/mynet-club/artifacts/v2-beta') / version

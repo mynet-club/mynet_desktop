@@ -164,7 +164,7 @@ if not m_upd:
     sys.exit("✗ 无法从 mynet_agent/mynet/upgrade/generation_v2.go 解析 UpdaterVersionV2")
 prerelease = "-" + version.split("-", 1)[1] if "-" in version else ""
 lock = dict(re.findall(r"^MYNET_(\w+):=(\S+)$", (workspace / "mynet_openwrt/versions.mk").read_text(), re.M))
-pins = {"beta": {"repo": "mynet_gnb_integration", "version": lock["GNB_VERSION"],
+pins = {"beta": {"repo": "mynet_gnb_main", "version": lock["GNB_VERSION"],
                  "source": lock["GNB_REF"], "checkout": lock["GNB_CHECKOUT"]}}
 gnb_repo, gnb_ver, gnb_source = resolve(workspace, channel, os.environ["GNB_VERSION"], plan_only, pins=pins)
 component_versions = {
@@ -192,7 +192,8 @@ agent_repo = workspace / "mynet_agent"
 utc_repo = workspace / "mynet_utc"
 openwrt_repo = workspace / "mynet_openwrt"
 ow = LOCK["openwrt"]
-if (lock["GNB_REF"] != ow["gnb_source"] or lock["GNB_CHECKOUT"] != ow["gnb_checkout"]
+if (lock["UTC_REF"] != LOCK["utcd"]["commit"] or pins["beta"] != LOCK["gnb_channels"]["beta"]
+        or lock["GNB_REF"] != ow["gnb_source"] or lock["GNB_CHECKOUT"] != ow["gnb_checkout"]
         or lock["LUCI_VERSION"] != ow["luci_version"] or component_versions["mynet-agent"] != ow["agent_version"]
         or component_versions["mynet-updater"] != LOCK["updater"]["version"]
         or version != LOCK["product_version"].removeprefix("v") or int(pkg_release) != ow["pkg_release"]):

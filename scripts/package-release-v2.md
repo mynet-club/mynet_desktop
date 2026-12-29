@@ -89,7 +89,7 @@ sh scripts/test-package-release-ctl.sh "$STAGE" "$RELEASE_PUBLIC_KEY_FILE" /path
 
 ## GNB 内部候选来源
 
-两个 v2 矩阵仅接受 `release-lock.json` 的 `gnb_channels.beta`，对应 `mynet_gnb_integration` 的 `beta/1.7.0`。撤销 1.7.0.1 后，指定 Stable 会失败。顶层 `gnb` 仅保留历史生产组合。作者正式发布后合入源码、重新验证并冻结 1.7.0，之后才开 1.7.1-beta。
+两个 V2 矩阵共用 `release-lock.json` 中的 `gnb_channels.beta`。从 `mynet_gnb_main` 的 checkout 校验发行表，按 source 导出 1.7.1-beta，协议仍为 1.7.0。只允许内部验证，保留历史 Stable 回滚来源。桌面和 OpenWrt 使用同一对提交，禁止使用已撤回的 1.7.0.1。
 
 `checkout` 固定构建脚本和渠道表所在的提交，`source` 固定渠道表导出的产品源码。编译机使用其他目录时用 `MYNET_GNB_ROOT` 指向与 checkout 一致的 Git 工作树，必须具备 source 对象和校验所需历史。仅预览计划时允许缺少默认工作树，此时会明确提示未校验来源。指定 `--gnb-version` 只能复述渠道版本。
 
@@ -129,6 +129,6 @@ sh scripts/build-v2-openwrt-matrix.sh \
 
 ### macOS 本地隔离验证
 
-在隔离工作区核对上面的 Beta 来源锁。只验证组件时选择 `--os darwin --arch "arm64 amd64" --packages gnb --gnb-version 1.7.0-beta`，宿主版本单独传入。仅内部测试在这一条构建命令前设置 `MYNET_GNB_TEST_ADHOC=1`，并使用临时测试包密钥。Darwin 原生构建为每个目标创建临时工具目录，对四个程序分别检查单一架构，执行 strip、临时签名和严格验签。Linux 交叉构建沿用 osxcross 和 rcodesign。两种路径的测试包都不得进入发布索引。
+在隔离工作区核对上面的 Beta 来源锁。只验证组件时选择 `--os darwin --arch "arm64 amd64" --packages gnb --gnb-version 1.7.1-beta`，宿主版本单独传入。仅内部测试在这一条构建命令前设置 `MYNET_GNB_TEST_ADHOC=1`，并使用临时测试包密钥。Darwin 原生构建为每个目标创建临时工具目录，对四个程序分别检查单一架构，执行 strip、临时签名和严格验签。Linux 交叉构建沿用 osxcross 和 rcodesign。两种路径的测试包都不得进入发布索引。
 
 Mach-O 临时签名只供本地执行。包签名、原版升级器信任、Apple 分发签名和公证须分别核验。不要用测试信任替换在用信任。已装同版本异构建时保留拒绝结果，不强制覆盖。

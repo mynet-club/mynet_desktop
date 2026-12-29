@@ -1,42 +1,40 @@
 {
   "schema": 2,
-  "product_version": "v0.5.0-rc.23",
+  "product_version": "v0.5.0-rc.24",
   "agent": {
-    "commit": "1572302b43605280b23eef8dfafe009457eb8aee"
+    "commit": "a96e38a30dda7caad11f662ce306d17c11545cd1"
   },
   "gui": {
-    "commit": "165a26f101700032e889a95d781c7aa57f9edc55"
+    "commit": "867129898b938fd5766d44e8df9cd7d7eac20303"
   },
   "gnb": {
-    "version": "1.7.0-beta",
-    "ref": "d6bac5ccf1f2eae1262eca01f5ff765ddbfe13af",
-    "commit": "d6bac5c"
+    "version": "1.7.1-beta",
+    "ref": "2387623811c3d2da4eed0efe5975e3eb137075b9",
+    "commit": "2387623"
   },
   "gnb_channels": {
     "beta": {
-      "repo": "mynet_gnb_integration",
-      "version": "1.7.0-beta",
-      "checkout": "d6bac5ccf1f2eae1262eca01f5ff765ddbfe13af",
-      "source": "0023ba69437e70196d595dbf510e39ffdfa2a117"
+      "repo": "mynet_gnb_main",
+      "version": "1.7.1-beta",
+      "checkout": "2387623811c3d2da4eed0efe5975e3eb137075b9",
+      "source": "15a19be5b72f9a285fe587348d451ee48fc726a8"
     }
   },
   "utcd": {
-    "commit": "a9d1be42385159b4ca3988a07576b555e690a81b",
-    "version": "1.3.0-rc.17",
+    "commit": "0a2ca2a8e517639021c34f9bc228dc1aeedc1d86",
+    "version": "1.3.0-rc.18",
+    "platform_versions": {},
+    "artifact_set": "desktop-rc24",
     "sha256": {
-      "darwin_arm64": "a71d5cf602b6c3d53864f8fbdfdc2227c767ba030b96e674f65a25c5fdae1ced",
-      "windows_amd64": "c1fedd0e169020dd8d10605b7507f9fdde2a2efee4917dc73adffeac41d0de99",
-      "darwin_amd64": "24d05c4afab19220b8f478549525bb23de29183aa773a24d6a04d7c99e3f4947"
+      "darwin_amd64": "6664b3aa956f28606da32bc518b00ebb7412696c00ef14f6a4a39acbf6833383",
+      "darwin_arm64": "75987e964e1427144af2d818d73b6e5599add8c04e89f81f8a2d04445098211f",
+      "windows_amd64": "75c0fe0c124b4bd70820b39b1528d9798256ab65c5634a4afe8e0ef33149d6bb"
     },
     "edge_sha256": {
-      "darwin_arm64": "60443e64a62f7aff1093538cc7558dc8a8476a0b570adf8e9dc2fc62d160001d",
-      "windows_amd64": "de5ff53fa61471a746b573c4b1e924186851aed939d470505f965953bbecd9f2",
-      "darwin_amd64": "a3f691e2d92cf2b733028f2dd9b5eb68415aa5a9d475ffa71075a3565a02c527"
-    },
-    "platform_versions": {
-      "darwin": "1.3.0-rc.17.1"
-    },
-    "artifact_set": "desktop-rc23"
+      "darwin_amd64": "a3da862a200b10509f8f08d1d9d86c3914c74e1298df14e2a66a3fa0dbd5566c",
+      "darwin_arm64": "e24690ab36ffa879de4add850fa6d486f43a993d72c7499927498fdfdc294368",
+      "windows_amd64": "98d3ea282967c912857454f98186dcff20e419c400322a39baa52cdda21d5bad"
+    }
   },
   "tips_kb": {
     "version": "v20261229.2",
@@ -49,43 +47,49 @@
     "commit": "9dd71bc"
   },
   "openwrt": {
-    "commit": "1c1aac3e4fe3c49e3cdf0201135bb7e79800c27c",
+    "commit": "552b1b1f3f5c786def74b591eac3a63d0be8a7eb",
     "luci_version": "2.2.3",
-    "pkg_release": 261229012,
-    "agent_version": "0.5.1-rc.23",
-    "gnb_checkout": "98ec5d73b58b91dcd6e3f369773c6385ce193d6f",
-    "gnb_source": "c3a7cc7406c556af451de9b1e70c2cd1d4bf961f"
+    "pkg_release": 261229013,
+    "agent_version": "0.5.1-rc.24",
+    "gnb_checkout": "2387623811c3d2da4eed0efe5975e3eb137075b9",
+    "gnb_source": "15a19be5b72f9a285fe587348d451ee48fc726a8"
   },
   "api": {
-    "commit": "c11f5418e94abc00cf32c134d7cacde91d1fe4a9"
+    "commit": "32fb0dfffea232a757b4b151c62715e8035cc8ac"
   },
   "ctl": {
-    "commit": "e67d12cba6b5a59ac1e70bc92e3e8862f985edae"
+    "commit": "f8b9e6a898dfdebfee6ef585fe528c133ecefde0"
   },
   "ios": {
     "product": "mynet",
     "platform": "ios",
-    "app_tag": "v1.7.0-beta",
-    "app_version": "1.7.0",
-    "build": 26,
-    "sha256": "afc94d36668813c454290ba3650813f714ddae5029b901560271d53de7acb70f",
-    "components": {"gnb": "Dev 1.7.0", "gnb_revision": "feb157b5397575d8cfb28f37cf12f5b64ab21c9e", "gnb_protocol": "1.7.0"},
-    "commit": "c42242c62e1ef026af948feb50cb4ad0c3aa8423"
+    "app_tag": "v1.7.1-beta",
+    "app_version": "1.7.1",
+    "build": 27,
+    "components": {
+      "gnb": "1.7.1-beta",
+      "gnb_revision": "15a19be5b72f9a285fe587348d451ee48fc726a8",
+      "gnb_protocol": "1.7.0"
+    },
+    "commit": "cf532367dc1423602ed49eb93e7715382b75f305"
   },
   "android": {
     "product": "mynet",
     "platform": "android",
-    "app_tag": "v1.7.0-beta",
-    "app_version": "1.7.0-beta",
-    "build": 10774,
-    "sha256": "fd23ac9dceaad141086d19b3e54acbd230c20511945e94e737b86ec837ab7520",
-    "components": {"gnb": "Dev 1.7.0", "gnb_revision": "feb157b5397575d8cfb28f37cf12f5b64ab21c9e", "gnb_protocol": "1.7.0"},
-    "commit": "6b67a4ce984e9b6db69880b950bbe27e79b362b4"
+    "app_tag": "v1.7.1-beta",
+    "app_version": "1.7.1-beta",
+    "build": 10775,
+    "components": {
+      "gnb": "1.7.1-beta",
+      "gnb_revision": "15a19be5b72f9a285fe587348d451ee48fc726a8",
+      "gnb_protocol": "1.7.0"
+    },
+    "commit": "18bdfa4433c04f1a0e6e335a501f41c8b7894bbe"
   },
   "updater": {
-    "version": "1.1.5"
+    "version": "1.1.6"
   },
   "xfer": {
-    "commit": "3c47b2512b1345f92b04fae46c017c40b3d9fedd"
+    "commit": "3fbae003cfcd6cdb9bd63d5e7b3f44c754f786d7"
   }
 }

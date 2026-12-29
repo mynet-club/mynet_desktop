@@ -22,3 +22,9 @@ def check_source(repo, key):
 
     if git("rev-parse", "HEAD") != expected or git("status", "--porcelain"):
         raise SystemExit(f"{repo} requires clean checkout {expected}")
+
+
+if __name__ == "__main__":
+    import sys
+    key, repo = sys.argv[1:]
+    check_source(Path(repo), key)

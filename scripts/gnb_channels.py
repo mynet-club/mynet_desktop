@@ -12,13 +12,13 @@ def resolve(workspace, channel, requested, plan, *, pins=None):
     if pins is None:
         pins = json.loads(LOCK.read_text())["gnb_channels"]
     if channel != "beta" or set(pins) != {"beta"}:
-        raise SystemExit(f"GNB {channel} requires an active pin; only 1.7.0-beta is enabled")
+        raise SystemExit(f"GNB {channel} requires an active pin; only 1.7.1-beta is enabled")
     pin = pins[channel]
     version, source = pin["version"], pin["source"]
     if not all(re.fullmatch("[0-9a-f]{40}", pin[k]) for k in ("checkout", "source")):
         raise SystemExit("GNB checkout and source require full commit IDs")
-    if version != "1.7.0-beta":
-        raise SystemExit("Expected GNB 1.7.0-beta")
+    if version != "1.7.1-beta":
+        raise SystemExit("Expected GNB 1.7.1-beta")
     if requested and requested.removeprefix("v") != version:
         raise SystemExit(f"GNB {channel} requires {version}, got {requested}")
     override = os.environ.get("MYNET_GNB_ROOT")
@@ -37,10 +37,10 @@ def resolve(workspace, channel, requested, plan, *, pins=None):
     if read("git", "status", "--porcelain", "--untracked-files=no"):
         raise SystemExit(f"GNB checkout has pending changes: {repo}")
     for key, expected in (("release_source_commit", source), ("publish", "internal"),
-                          ("src_version", version.removesuffix("-beta"))):
+                          ("src_version", version)):
         if read("sh", "scripts/release-sources.sh", "require", channel, key) != expected:
             raise SystemExit(f"GNB {channel} lock mismatch: {key}")
-    if read("git", "show", f"{source}:version") != version.removesuffix("-beta"):
+    if read("git", "show", f"{source}:version") != version:
         raise SystemExit("GNB source version mismatch")
     read("sh", "scripts/release-sources.sh", "verify", channel, "v" + version)
     return repo, version, source

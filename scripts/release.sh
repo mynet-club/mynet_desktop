@@ -46,8 +46,9 @@ trap 'rm -rf "$WORK_TMP"' EXIT
 trap 'exit 1' HUP INT TERM
 
 # The workflow and direct uploads require UTC in both installer variants.
-if [ "$DO_UPLOAD" -eq 1 ]; then
+if [ "${REQUIRE_V2:-0}" = 1 ] || [ "$DO_UPLOAD" -eq 1 ]; then
   UTC_REQUIRED=1
+  export UTC_LOCK_FILE="$ROOT/release-lock.json"
 fi
 export UTC_REQUIRED
 
@@ -92,7 +93,11 @@ case "$VERSION" in
 esac
 export PACKAGE_CHANNEL
 if [ "$PACKAGE_CHANNEL" = beta ]; then
-  GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb_integration}
+  [ "${VERSION#v}" = "$(jq -er '.product_version | ltrimstr("v")' "$ROOT/release-lock.json")" ] ||
+    { echo "Beta version differs from release lock" >&2; exit 1; }
+  python3 -B "$SCRIPT_DIR/frozen_inputs.py" agent "$AGENT_DIR"
+  python3 -B "$SCRIPT_DIR/frozen_inputs.py" gui "$GUI_DIR"
+  GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb_main}
   pin=$(MYNET_GNB_ROOT="$GNB_DIR_SRC" python3 -B "$SCRIPT_DIR/gnb_channels.py" beta "${GNB_VERSION:-}")
   GNB_VERSION=${pin%% *}
   GNB_ACTUAL_FULL_COMMIT=${pin#* }
@@ -115,13 +120,14 @@ echo "▸ MyNet 发布流水线：target=${TARGET} arch=${ARCH:-auto} version=${
 prepare_gui() {
   if [ "$SKIP_GUI" -eq 0 ]; then
     echo "▸ [1/4] 构建 mynet_gui"
-    (cd "$GUI_DIR" && npm run build)
+    (cd "$GUI_DIR" && npm run build:embed)
   else
     echo "▸ [1/4] 跳过 mynet_gui 构建（复用已有产物）"
   fi
   GUI_SPA="$GUI_DIR/dist/spa"
   [ -d "$GUI_SPA" ] || GUI_SPA="$GUI_DIR/dist"
   [ -d "$GUI_SPA" ] || { echo "✗ 缺少 mynet_gui 构建产物" >&2; exit 1; }
+  grep -q '/gui/assets/' "$GUI_SPA/index.html" || { echo "Missing embedded GUI assets" >&2; exit 1; }
   (cd "$AGENT_DIR" && sh scripts/prepare-gui.sh "$GUI_SPA" mynetd/localapi/webui/gui)
 }
 
@@ -211,8 +217,13 @@ build_agent_for() {
   (
     cd "$AGENT_DIR"
     GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet${_ext}" ./cmd/mynet
-    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -tags embed -o "$_stage/mynetd${_ext}" ./cmd/mynetd
-    GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "${_slim}${_ext}" ./cmd/mynetd
+    if [ "$PACKAGE_CHANNEL" = beta ]; then
+      sh "$SCRIPT_DIR/build-installer-daemon.sh" "$_plat" "$_arch" "$_stage/mynetd${_ext}" "$_agent_flags"
+      sh "$SCRIPT_DIR/build-installer-daemon.sh" "$_plat" "$_arch" "${_slim}${_ext}" "$_agent_flags" mynet_xfer
+    else
+      GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -tags embed -o "$_stage/mynetd${_ext}" ./cmd/mynetd
+      GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "${_slim}${_ext}" ./cmd/mynetd
+    fi
     GOOS="$_plat" GOARCH="$_arch" CGO_ENABLED=0 go build -ldflags "$_agent_flags" -o "$_stage/mynet-updater${_ext}" ./cmd/mynet-updater
 
     if [ "$_plat" = "windows" ]; then

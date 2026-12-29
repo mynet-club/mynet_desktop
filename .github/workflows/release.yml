@@ -264,14 +264,31 @@ jobs:
               ${APP_ARG:+--app "$APP_ARG"}
           fi
 
+      - name: Resolve local Xfer source for Beta
+        if: steps.r.outputs.channel == 'beta'
+        working-directory: mynet_desktop
+        run: |
+          set -euo pipefail
+          repo="/opt/mynet-club/artifacts/xfer-source/$(jq -er .xfer.commit release-lock.json)"
+          python3 -B scripts/frozen_inputs.py xfer "$repo"
+          if [[ "${{ steps.r.outputs.targets }}" =~ ^(all|linux)$ ]]; then
+            sysroot=$(mktemp -d)/sysroot
+            sh ../mynet_agent/scripts/prepare-xfer-glibc231.sh "$sysroot"
+            echo "XFER_SYSROOT=$sysroot" >> "$GITHUB_ENV"
+          fi
+          echo "XFER_SOURCE=$repo" >> "$GITHUB_ENV"
+          echo "XFER_TARGET_DIR=$RUNNER_TEMP/mynet-xfer-$GITHUB_RUN_ID" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
       - name: Build mynet_gui (.env.embed)
         working-directory: mynet_gui
         run: |
           set -euo pipefail
           npm ci
-          cp -f .env.embed .env.prod
-          cp -f .env.embed .env.local.prod
-          npm run build
+          npm run build:embed
           test -f dist/spa/index.html
           grep -q '/gui/assets/' dist/spa/index.html
 

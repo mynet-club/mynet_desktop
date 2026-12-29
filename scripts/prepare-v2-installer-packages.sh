@@ -74,7 +74,7 @@ if [ -z "$CHANNEL" ]; then
 fi
 
 if [ "$CHANNEL" = beta ]; then
-  GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb_integration}
+  GNB_DIR_SRC=${GNB_DIR_SRC:-$ROOT/../mynet_gnb_main}
   pin=$(MYNET_GNB_ROOT="$GNB_DIR_SRC" python3 -B "$SCRIPT_DIR/gnb_channels.py" beta "$GNB_VERSION")
   GNB_VERSION=${pin%% *}
   GNB_COMMIT=${pin#* }
@@ -98,6 +98,8 @@ AGENT_DIR=$(cd "$AGENT_DIR" && pwd)
 GUI_DIR=$(cd "$GUI_DIR" && pwd)
 GNB_BIN_DIR=$(cd "$GNB_BIN_DIR" && pwd)
 if [ "$CHANNEL" = beta ]; then
+  python3 -B "$SCRIPT_DIR/frozen_inputs.py" agent "$AGENT_DIR"
+  python3 -B "$SCRIPT_DIR/frozen_inputs.py" gui "$GUI_DIR"
   python3 -B "$SCRIPT_DIR/gnb_build_record.py" verify "$GNB_BIN_DIR" "$OS" "$ARCH" "$GNB_COMMIT" "$AGENT_DIR" "$GUI_DIR"
 fi
 
@@ -141,7 +143,11 @@ esac
 (
   cd "$AGENT_DIR"
   GOOS="$OS" GOARCH="$ARCH" CGO_ENABLED=0 go build -buildvcs=true -tags embed -ldflags "$AGENT_LDFLAGS" -o "$AGENT_PAYLOAD/bin/mynet${EXT}" ./cmd/mynet
-  GOOS="$OS" GOARCH="$ARCH" CGO_ENABLED=0 go build -buildvcs=true -tags embed -ldflags "$AGENT_LDFLAGS" -o "$AGENT_PAYLOAD/bin/mynetd${EXT}" ./cmd/mynetd
+  if [ "$CHANNEL" = beta ]; then
+    sh "$SCRIPT_DIR/build-installer-daemon.sh" "$OS" "$ARCH" "$AGENT_PAYLOAD/bin/mynetd${EXT}" "$AGENT_LDFLAGS"
+  else
+    GOOS="$OS" GOARCH="$ARCH" CGO_ENABLED=0 go build -buildvcs=true -tags embed -ldflags "$AGENT_LDFLAGS" -o "$AGENT_PAYLOAD/bin/mynetd${EXT}" ./cmd/mynetd
+  fi
 )
 if [ "$OS" = "darwin" ]; then
   sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$AGENT_PAYLOAD/bin" >&2
@@ -199,7 +205,7 @@ sh "$AGENT_DIR/scripts/prepare-gui.sh" "$GUI_DIR/dist/spa" "$WORK/payload-gui/gu
   -os "$OS" -arch "$ARCH" -channel "$CHANNEL" \
   -payload "$WORK/payload-gui" -out "$WORK/out-gui" -key-file "$SIGN_KEY"
 
-# Use the exact signed UTC inputs pinned by the release build.
+# Check the frozen raw input before signing the staged copy.
 lock=${UTC_LOCK_FILE:-$ROOT/release-lock.json}
 utc_commit=$(jq -er '.utcd.commit' "$lock")
 utc_version=$(jq -er --arg os "$OS" '.utcd.platform_versions[$os] // .utcd.version' "$lock")
@@ -213,6 +219,9 @@ for name in utcd utc-edge; do
   install -m 0755 "$utc_dir/$name$EXT" "$WORK/payload-utc/bin/$name$EXT"
   printf '%s  %s\n' "$expected" "$WORK/payload-utc/bin/$name$EXT" | sha256sum -c - >&2
 done
+if [ "$OS" = darwin ]; then
+  sh "$SCRIPT_DIR/sign-release.sh" darwin-bin "$WORK/payload-utc/bin" >&2
+fi
 "$WORK/mynet-pack" \
   -package utc-client -version "$utc_version" -build-id "$(gen_build_id)" -commit "$utc_commit" \
   -os "$OS" -arch "$ARCH" -libc "$LIBC" -channel "$CHANNEL" \

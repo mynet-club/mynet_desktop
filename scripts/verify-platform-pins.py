@@ -1,0 +1,65 @@
+"""Check all release inputs against clean, sibling Git checkouts before building."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from frozen_inputs import LOCK, check_source
+from gnb_channels import resolve
+
+
+def require(actual, expected, name):
+    if actual != expected:
+        raise SystemExit(f"{name}: expected {expected}, got {actual}")
+
+
+def verify(ws, utc_root):
+    beta = LOCK["gnb_channels"]["beta"]
+    for key in ("agent", "gui", "api", "ctl", "xfer", "utcd", "android", "ios", "openwrt"):
+        check_source(ws / ("mynet_" + ("utc" if key == "utcd" else key)), key)
+    gnb, version, source = resolve(ws, "beta", LOCK["gnb"]["version"], False)
+    require(LOCK["gnb"]["ref"], beta["checkout"], "GNB checkout")
+    require(gnb, (ws / beta["repo"]).resolve(), "GNB directory")
+    for system in ("android", "ios"):
+        repo = ws / ("mynet_" + system)
+        inputs = json.loads((repo / "release-inputs.json").read_text())
+        app = LOCK[system]
+        require(app["app_tag"], "v" + inputs["version"], system + " tag")
+        require(app["app_version"], inputs["version"].split("-")[0] if system == "ios"
+                else inputs["version"], system + " version")
+        require(inputs["build"], app["build"], system + " build")
+        require(inputs["agent"], LOCK["agent"]["commit"], system + " Agent")
+        require(inputs["utc"], LOCK["utcd"]["commit"], system + " UTC")
+        require((repo / "gnb.revision").read_text().strip(), source, system + " revision")
+        require(app["components"]["gnb_revision"], source, system + " GNB")
+        require(app["components"]["gnb"], version, system + " GNB version")
+    ow = dict(re.findall(r"^MYNET_(\w+):=(\S+)$",
+                         (ws / "mynet_openwrt/versions.mk").read_text(), re.M))
+    for key, value in {"GNB_REF": source, "GNB_CHECKOUT": beta["checkout"],
+                       "GNB_VERSION": version, "AGENT_REF": LOCK["agent"]["commit"],
+                       "UTC_REF": LOCK["utcd"]["commit"],
+                       "LUCI_VERSION": LOCK["openwrt"]["luci_version"]}.items():
+        require(ow[key], value, "OpenWrt " + key)
+    for file, pins in [
+        ("mynet_api/tests/fixtures/sibling_baselines.txt", {"mynet_ctl": LOCK["ctl"]["commit"]}),
+        ("mynet_utc/tests/fixtures/hub_v2/sibling_baselines.txt",
+         {"mynet_agent": LOCK["agent"]["commit"], "mynet_gnb": beta["checkout"]}),
+    ]:
+        require(dict(line.split() for line in (ws / file).read_text().splitlines() if line.strip()),
+                pins, file)
+    tips = ws / "mynet_ctl/scripts/tips-kb/tips-kb.json"
+    require(hashlib.sha256(tips.read_bytes()).hexdigest(), LOCK["tips_kb"]["sha256"], "tips")
+    for target in ("darwin_arm64", "darwin_amd64", "windows_amd64"):
+        for name, field in (("utcd", "sha256"), ("utc-edge", "edge_sha256")):
+            path = utc_root / target / (name + (".exe" if target.startswith("windows") else ""))
+            require(hashlib.sha256(path.read_bytes()).hexdigest(), LOCK["utcd"][field][target], path)
+    print("All platform source pins and six UTC input hashes verified.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--utc-root", type=Path, required=True)
+    args = parser.parse_args()
+    verify(args.workspace.resolve(), args.utc_root.resolve())
