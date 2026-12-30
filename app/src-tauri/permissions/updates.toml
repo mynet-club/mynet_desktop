@@ -12,3 +12,8 @@ commands.allow = ["probe_local_api", "start_local_service", "open_in_browser", "
 identifier = "tray-mode"
 description = "Request a tray refresh from the local mode API without accepting a mode from the webview."
 commands.allow = ["ui_mode_changed"]
+
+[[permission]]
+identifier = "assistant-confirm"
+description = "Request a user-confirmed operation bound to the daemon preview in the native dialog."
+commands.allow = ["confirm_and_execute_assistant_operation"]
