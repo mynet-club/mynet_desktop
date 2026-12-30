@@ -66,7 +66,32 @@ fn ensure_listener() -> Result<(), String> {
     Err("快传服务未就绪".into())
 }
 
+// Only start the copy nested in the signed desktop bundle. A development
+// install may instead run the separately signed menu bar application.
+pub fn album_path() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let app = exe.parent()?.parent()?.join("Helpers/MyNet Album.app");
+    (app.is_dir() && !app.is_symlink() && app.join("Contents/MacOS/MyNetAlbum").is_file())
+        .then_some(app)
+}
+
+pub fn show_album(background: bool) {
+    let Some(path) = album_path() else { return };
+    std::thread::spawn(move || {
+        let mut open = Command::new("/usr/bin/open");
+        if background {
+            open.arg("-g");
+        }
+        open.arg(path);
+        if background {
+            open.args(["--args", "--background"]);
+        }
+        let _ = open.status();
+    });
+}
+
 pub fn start() {
+    show_album(true);
     std::thread::spawn(|| {
         if let Err(e) = ensure_listener() {
             eprintln!("MyNet Xfer: {e}");

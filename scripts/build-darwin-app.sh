@@ -39,6 +39,17 @@ esac
 (cd "$workspace/mynet_agent" && CGO_ENABLED=1 CC="$cc" GOOS=darwin GOARCH="$arch" \
   CGO_LDFLAGS="-L$ffi/target/$target/release" go build -tags mynet_xfer -trimpath \
   -o "$dest/Contents/MacOS/mynet-xfer-panel" ./cmd/mynet-xfer-panel)
+# Swift companion is built on a Mac with scripts/build-album-macos.sh.
+# Cross-builds without it retain the ordinary receiver.
+album="$dest/Contents/Helpers/MyNet Album.app"
+if [ -n "${MYNET_ALBUM_APP:-}" ]; then
+  test -x "$MYNET_ALBUM_APP/Contents/MacOS/MyNetAlbum"
+  mkdir -p "$dest/Contents/Helpers"
+  rm -rf "$album"
+  cp -R "$MYNET_ALBUM_APP" "$album"
+elif [ -d "$album" ]; then
+  rm -rf "$album"
+fi
 install -m 644 "$root/assets/AppIcon.icns" "$dest/Contents/Resources/"
 python3 - "$dest" <<'PY'
 import json, os, pathlib, plistlib, sys

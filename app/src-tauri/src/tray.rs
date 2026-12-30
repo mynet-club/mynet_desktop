@@ -317,6 +317,8 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     )?;
     #[cfg(target_os = "macos")]
     let transfer = MenuItem::with_id(app, "xfer", "文件快传与相册备份", true, None::<&str>)?;
+    #[cfg(target_os = "macos")]
+    let album = MenuItem::with_id(app, "album-library", "相册备份目录…", true, None::<&str>)?;
     let check_update = MenuItem::with_id(app, ID_CHECK_UPDATE, "检查更新", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, ID_RELOAD, "重新加载页面", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, ID_QUIT, "退出应用", true, None::<&str>)?;
@@ -392,6 +394,11 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     let (accel_tx, accel_rx) = sync_channel(1);
     let click_node = node_tx.clone();
     let click_accel = accel_tx.clone();
+    #[cfg(target_os = "macos")]
+    if crate::transfer::album_path().is_some() {
+        menu.insert(&album, 11)?;
+    }
+
     let click_api = Arc::clone(&api);
     let click_handles = Arc::clone(&handles);
     let click_state = Arc::clone(&state);
@@ -403,6 +410,8 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         .on_menu_event(move |app_handle, event| match event.id().as_ref() {
             #[cfg(target_os = "macos")]
             "xfer" => crate::transfer::show(app_handle),
+            #[cfg(target_os = "macos")]
+            "album-library" => crate::transfer::show_album(false),
             ID_TOGGLE => {
                 let (start_svc, op_opt) = {
                     let mut guard = click_state.lock().unwrap();
