@@ -405,6 +405,29 @@ fn native_preview(
     display.impact_note.clear();
     display.title = "域名加速".into();
     display.summary = match op["action_id"].as_str() {
+        Some("remote.upgrade.run") => {
+            let field = |name: &str| preview[name].as_str()
+                .filter(|v| !v.is_empty() && v.len() <= 128 && v.bytes().all(|b|
+                    b.is_ascii_alphanumeric() || b".-_+/@:".contains(&b)))
+                .ok_or_else(|| format!("远端升级预览缺少有效的 {name}"));
+            let target = field("target")?;
+            let port = preview["port"].as_u64().filter(|n| (1..=65535).contains(n))
+                .ok_or("缺少 SSH 端口")?;
+            let node = field("node_id")?;
+            let expected = format!("remote:ssh:{}:{port}#node={node}", target.to_ascii_lowercase());
+            if expected != input.target_device_id || preview["component"] != "agent"
+                || !node.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("远端设备或升级组件不匹配，请重新预览".into());
+            }
+            let from = field("version")?;
+            let to = field("target_version")?;
+            let channel = field("channel")?;
+            display.title = "远端 Agent 升级".into();
+            display.target_label = format!("{target}:{port} · 节点 {node}");
+            display.confirm_label = "确认升级".into();
+            display.impact_note = "管理服务将重启，连接可能短暂中断。仅提交一次，随后需核验版本和原节点身份。".into();
+            format!("MyNet Agent  {from} → {to}（{channel}）\n保留节点身份和配置，不安装 LuCI，不重新认领。")
+        }
         Some("local.accel.toggle") => match preview["target_enabled"].as_bool() {
             Some(true) => "开启本机域名加速，已配置域名将使用加速策略。".into(),
             Some(false) => "关闭本机域名加速，保留域名列表。".into(),
