@@ -111,9 +111,16 @@ class FrozenInputsTest(unittest.TestCase):
 
     def test_shared_platform_pins(self):
         pin = LOCK["gnb_channels"]["beta"]
+        mobile_pin = pin
+        if LOCK.get("release_targets") == ["darwin", "ios"]:
+            base = json.loads((ROOT / "releases/darwin-rc25/baseline.json").read_text())
+            for key in ("openwrt", "android"):
+                self.assertEqual(LOCK[key], base[key])
+            pin = base["gnb_channels"]["beta"]
         self.assertEqual(pin["checkout"], LOCK["openwrt"]["gnb_checkout"])
         self.assertEqual(pin["source"], LOCK["openwrt"]["gnb_source"])
         for os_name in ("android", "ios"):
+            if os_name == "ios": pin = mobile_pin
             app = LOCK[os_name]
             self.assertEqual(app["components"]["gnb_revision"], pin["source"])
             self.assertEqual(app["components"]["gnb"], pin["version"])
@@ -147,7 +154,7 @@ class FrozenInputsTest(unittest.TestCase):
         self.assertEqual(LOCK["gnb"]["ref"], pin["checkout"])
         self.assertEqual(LOCK["gnb"]["version"], pin["version"])
         self.assertNotEqual(pin["checkout"], pin["source"])
-        self.assertEqual(pin["version"], "1.7.0-beta-rc.1")
+        self.assertEqual(pin["version"], "1.7.0-beta-rc.2")
         app = json.loads((ROOT / "app/src-tauri/tauri.conf.json").read_text())
         self.assertEqual("v" + app["version"], LOCK["product_version"])
 

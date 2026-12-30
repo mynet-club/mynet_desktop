@@ -695,7 +695,7 @@ def stage_entries(stage, verify, lock=None):
 
 
 def check_public_beta(lock, pub, indexes):
-    require(lock and lock.get("gnb_channels", {}).get("beta") == {'repo': 'mynet_gnb_main', 'version': '1.7.0-beta-rc.1', 'checkout': '6a2e3101b50ce7f81082f67a5e59e7eafb99d4dd', 'source': 'c11b574c173a075c2ac7828d0e30724f925dfc0d', 'scope': 'public-beta'},
+    require(lock and lock.get("gnb_channels", {}).get("beta") == {'repo': 'mynet_gnb_main', 'version': '1.7.0-beta-rc.2', 'checkout': '79865671550522ca7d29cdda3c60c3098207924a', 'source': 'ad853e98f7b28eeff2dc7707d35869ce17aef383', 'scope': 'public-beta'},
             "Public beta requires the approved GNB checkout and source")
     require(pub == base64.b64decode("dIvXqA8X8o5i27n5UVAQ9fox5ma0o0T3K4rzVwOnPis="),
             "Untrusted release public key")

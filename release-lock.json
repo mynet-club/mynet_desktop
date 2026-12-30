@@ -1,25 +1,25 @@
 {
   "schema": 2,
-  "product_version": "v0.5.0-rc.24",
+  "product_version": "v0.5.0-rc.25",
   "agent": {
-    "commit": "259908eebddc75cea816a3c13338313753299b40",
-    "version": "0.5.0-rc.24"
+    "commit": "81990182b4a640260e75157428f6af9a93439f02",
+    "version": "0.5.0-rc.25"
   },
   "gui": {
-    "commit": "e4d5822a00322c1de689842fbbaaa4390344349c",
-    "version": "2.2.0-rc.24"
+    "commit": "c58ed4657a73bc6603c9ea0ef2596b87ac14c87f",
+    "version": "2.2.0-rc.25"
   },
   "gnb": {
-    "version": "1.7.0-beta-rc.1",
-    "ref": "6a2e3101b50ce7f81082f67a5e59e7eafb99d4dd",
-    "commit": "6a2e310"
+    "version": "1.7.0-beta-rc.2",
+    "ref": "79865671550522ca7d29cdda3c60c3098207924a",
+    "commit": "7986567"
   },
   "gnb_channels": {
     "beta": {
       "repo": "mynet_gnb_main",
-      "version": "1.7.0-beta-rc.1",
-      "checkout": "6a2e3101b50ce7f81082f67a5e59e7eafb99d4dd",
-      "source": "c11b574c173a075c2ac7828d0e30724f925dfc0d",
+      "version": "1.7.0-beta-rc.2",
+      "checkout": "79865671550522ca7d29cdda3c60c3098207924a",
+      "source": "ad853e98f7b28eeff2dc7707d35869ce17aef383",
       "scope": "public-beta"
     }
   },
@@ -71,17 +71,17 @@
   "ios": {
     "product": "mynet",
     "platform": "ios",
-    "app_tag": "v1.7.0-beta-rc.1",
+    "app_tag": "v1.7.0-beta-rc.2",
     "app_version": "1.7.0",
-    "build": 28,
+    "build": 29,
     "components": {
-      "gnb": "1.7.0-beta-rc.1",
-      "gnb_revision": "c11b574c173a075c2ac7828d0e30724f925dfc0d",
+      "gnb": "1.7.0-beta-rc.2",
+      "gnb_revision": "ad853e98f7b28eeff2dc7707d35869ce17aef383",
       "gnb_protocol": "1.7.0",
-      "agent": "0.5.0-rc.24",
+      "agent": "0.5.0-rc.25",
       "utc": "1.3.0-rc.18"
     },
-    "commit": "4b35d11ebc5aacb5fb4334870b49fb9052c37a56"
+    "commit": "3db6c2eef3892b3d688f36f27078b82a9e7d2be4"
   },
   "android": {
     "product": "mynet",
@@ -99,19 +99,23 @@
     "commit": "ed8e1b45c3f0b84b90535dce206919a8b9d2666d"
   },
   "updater": {
-    "version": "1.1.7"
+    "version": "1.1.9"
   },
   "xfer": {
-    "commit": "3fbae003cfcd6cdb9bd63d5e7b3f44c754f786d7",
+    "commit": "18d18144844fa859024701b65fe9cc1597aebb65",
     "version": "0.2.0",
     "delivery": "static_in_agent"
   },
   "desktop": {
-    "version": "0.5.0-rc.24",
+    "version": "0.5.0-rc.25",
     "delivery": "native_installer"
   },
   "tray": {
-    "version": "0.5.0-rc.24",
+    "version": "0.5.0-rc.25",
     "delivery": "native_installer"
-  }
+  },
+  "release_targets": [
+    "darwin",
+    "ios"
+  ]
 }
