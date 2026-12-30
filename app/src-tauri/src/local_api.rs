@@ -1161,11 +1161,15 @@ impl LocalApiClient {
         self.post_json_checked(DAEMON_QUIT_PATH, &serde_json::json!({}))
     }
 
-    /// 托盘「退出应用」干净收尾（完全对齐 mynet_tray/tray.go shutdownApp）：
-    /// 1) POST /api/v1/command ["service", "stop"]（停 dns-hook + 复位 DNS + 停 gnb + 清路由）；
-    /// 2) POST /api/v1/daemon/quit（清 want_running + 停 utcd + 停并退出 mynetd）。
-    /// 服务本就不在线或报错时不阻塞桌面壳退出。
+    /// Windows 由 daemon 在停隧道前记录本次退出意图，仍由 SCM 停止服务。
     pub fn shutdown_app(&self) {
+        if cfg!(windows)
+            && self
+                .post_json_checked("/api/v1/daemon/quit?resume=desktop", &serde_json::json!({}))
+                .is_ok()
+        {
+            return;
+        }
         let _ = self.run_tunnel_op(TunnelOp::Stop);
         let _ = self.daemon_quit();
     }
@@ -1850,6 +1854,19 @@ mod tests {
         assert_eq!(parsed["tray_bundled"], true);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn desktop_quit_preserves_intent_before_stop() {
+        let (addr, captured) = spawn_test_server_seq(vec![("200 OK", r#"{"success":true}"#)]);
+        LocalApiClient::new(&addr).shutdown_app();
+        let requests = captured.lock().unwrap();
+        assert_eq!(
+            requests[0].request_line,
+            "POST /api/v1/daemon/quit?resume=desktop HTTP/1.1"
+        );
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn shutdown_app_calls_service_stop_then_daemon_quit_with_origin() {
         let (addr, captured) = spawn_test_server_seq(vec![

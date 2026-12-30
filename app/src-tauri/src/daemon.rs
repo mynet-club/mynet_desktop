@@ -110,7 +110,7 @@ fn start_platform_service(api: &LocalApiClient) -> Result<(), String> {
     const CREATE_NO_WINDOW: u32 = 0x08000000;
     let ok = Command::new("sc.exe")
         .creation_flags(CREATE_NO_WINDOW)
-        .args(["start", "mynetd"])
+        .args(["start", "mynetd", "desktop-resume"])
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
@@ -124,7 +124,7 @@ fn start_platform_service(api: &LocalApiClient) -> Result<(), String> {
         .args([
             "-NoProfile",
             "-Command",
-            "$ErrorActionPreference = 'Stop'; $p = Start-Process sc.exe -ArgumentList 'start mynetd' -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode",
+            "$ErrorActionPreference = 'Stop'; $p = Start-Process sc.exe -ArgumentList 'start mynetd desktop-resume' -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode",
         ])
         .status()
         .map_err(|e| format!("无法调用系统服务管理器启动 mynetd：{e}"))?;
@@ -138,7 +138,7 @@ fn start_platform_service(api: &LocalApiClient) -> Result<(), String> {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn start_platform_service(_api: &LocalApiClient) -> Result<(), String> {
     let ok = Command::new("systemctl")
-        .args(["start", "mynetd"])
+        .args(["start", "mynetd", "desktop-resume"])
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
