@@ -12,13 +12,13 @@ def resolve(workspace, channel, requested, plan, *, pins=None):
     if pins is None:
         pins = json.loads(LOCK.read_text())["gnb_channels"]
     if channel != "beta" or set(pins) != {"beta"}:
-        raise SystemExit(f"GNB {channel} requires an active pin; only 1.7.0-beta-rc.1 is enabled")
+        raise SystemExit(f"GNB {channel} requires an active pin; only 1.7.0-beta-rc.2 is enabled")
     pin = pins[channel]
     version, source = pin["version"], pin["source"]
     if not all(re.fullmatch("[0-9a-f]{40}", pin[k]) for k in ("checkout", "source")):
         raise SystemExit("GNB checkout and source require full commit IDs")
-    if version != "1.7.0-beta-rc.1" or pin.get("scope") != "public-beta":
-        raise SystemExit("Expected GNB 1.7.0-beta-rc.1")
+    if version != "1.7.0-beta-rc.2" or pin.get("scope") != "public-beta":
+        raise SystemExit("Expected GNB 1.7.0-beta-rc.2")
     if requested and requested.removeprefix("v") != version:
         raise SystemExit(f"GNB {channel} requires {version}, got {requested}")
     override = os.environ.get("MYNET_GNB_ROOT")

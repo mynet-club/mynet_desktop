@@ -147,7 +147,7 @@ class FrozenInputsTest(unittest.TestCase):
         self.assertEqual(LOCK["gnb"]["ref"], pin["checkout"])
         self.assertEqual(LOCK["gnb"]["version"], pin["version"])
         self.assertNotEqual(pin["checkout"], pin["source"])
-        self.assertEqual(pin["version"], "1.7.0-beta-rc.1")
+        self.assertEqual(pin["version"], "1.7.0-beta-rc.2")
         app = json.loads((ROOT / "app/src-tauri/tauri.conf.json").read_text())
         self.assertEqual("v" + app["version"], LOCK["product_version"])
 
