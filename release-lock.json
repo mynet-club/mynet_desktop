@@ -2,7 +2,7 @@
   "schema": 2,
   "product_version": "v0.5.0-rc.25",
   "agent": {
-    "commit": "abd1f12ef685d7891e1d09d375d27f051e703d20",
+    "commit": "81990182b4a640260e75157428f6af9a93439f02",
     "version": "0.5.0-rc.25"
   },
   "gui": {
