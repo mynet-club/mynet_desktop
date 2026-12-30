@@ -59,6 +59,8 @@ class CTLDouble(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if hasattr(self.server, "gets"):
+            self.server.gets.append(self.path)
         item = self.server.files.get(self.path)
         self.send_body(404 if item is None else 200, item or b"")
 
@@ -335,10 +337,14 @@ def main():
             thread2.start()
             base_url = f"http://127.0.0.1:{ctl2.server_port}"
             env = os.environ | {"CTL_TOKEN": "test-token"}
-            # Publish previous stage first so archived candidate readback succeeds
+            # Unchanged signed history must not be downloaded during incremental publication.
             subprocess.run([sys.executable, SCRIPT, "publish", "--stage", stage, "--ctl", base_url, "--pub", public], env=env, check=True)
+            ctl2.gets = []
+            previous = json.loads((stage / "indexes/mynet-agent.json").read_bytes())["candidates"]
             subprocess.run([sys.executable, SCRIPT, "publish", "--stage", multi_stage, "--ctl", base_url, "--pub", public], env=env, check=True)
             subprocess.run([sys.executable, SCRIPT, "publish", "--stage", multi_stage, "--ctl", base_url, "--pub", public], env=env, check=True)
+            assert previous and all(c["url"] not in ctl2.gets for c in previous)
+            assert all(c["url"] in ctl2.gets for c in agent_idx["candidates"] if c not in previous)
             assert any("mynet/bundle-manifest.json?" in p and "os=darwin" in p and "arch=arm64" in p for p in ctl2.files)
             assert any("mynet-cli/bundle-manifest.json?" in p and "os=openwrt" in p and "sdk_series=23.05" in p for p in ctl2.files)
             ctl2.shutdown()

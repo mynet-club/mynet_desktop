@@ -590,7 +590,7 @@ class CTL:
         return status, response
 
 
-def check_remote_index(client, endpoint, query, document, local, domain, verify):
+def check_remote_index(client, endpoint, query, document, local, domain, verify, prior=None):
     status, response = client.request(endpoint + query, allowed=(200, 404))
     if status == 404:
         return False
@@ -604,6 +604,10 @@ def check_remote_index(client, endpoint, query, document, local, domain, verify)
         require(set(existing["revocations"][key]) <= set(document["revocations"][key]),
                 f"{endpoint}: preserve existing revocations")
     if domain == INDEX:
+        require(existing["package"] == document["package"] and existing["channel"] == document["channel"],
+                f"{endpoint}: remote index scope mismatch")
+        if prior is not None:
+            prior.update({item["build_id"]: item for item in existing["candidates"]})
         candidates = {item["build_id"]: item for item in document["candidates"]}
         for existing_item in existing["candidates"]:
             require(existing_item["build_id"] in candidates, f"{endpoint}: previous candidate missing")
@@ -714,13 +718,14 @@ def publish(args):
             product = doc["package"]
             endpoint = f"/d/v2/{product}/manifest.json"
             query = "?" + urlencode({"channel": doc["channel"]})
-            current = check_remote_index(client, endpoint, query, doc, path, INDEX, verify)
+            prior = {}
+            current = check_remote_index(client, endpoint, query, doc, path, INDEX, verify, prior)
             readback = f'/d/v2/{product}/sequences/{doc["sequence"]}/manifest.json'
             if current:
                 verify_readback(client, readback, query, path)
                 print(f"Current: {product} sequence {doc['sequence']}", flush=True)
             else:
-                index_jobs.append((path, doc, query, readback))
+                index_jobs.append((path, doc, query, readback, prior))
         bundle_jobs = []
         for bpath, bundle in bundles:
             edition = bundle["edition"]
@@ -781,11 +786,14 @@ def publish(args):
 
         # Offer the updater before components that may depend on its new capabilities.
         index_jobs.sort(key=lambda job: job[1]["package"] != "mynet-updater")
-        for path, doc, index_query, readback in index_jobs:
+        for path, doc, index_query, readback, prior in index_jobs:
             for candidate in doc["candidates"]:
                 if (doc["package"], candidate["build_id"]) not in packages:
                     require(candidate["url"] == f'/d/{doc["package"]}/builds/{candidate["build_id"]}/{Path(candidate["url"]).name}',
                             "Unexpected archived candidate path")
+                    # Only reuse identical entries from the verified live index for this scope.
+                    if prior.get(candidate["build_id"]) == candidate:
+                        continue
                     _, response = client.request(candidate["url"])
                     require(digest_file(response) == candidate["sha256"], "Previous package checksum mismatch")
             client.request("/api/v2/package-indexes",
