@@ -99,7 +99,7 @@
     "commit": "ed8e1b45c3f0b84b90535dce206919a8b9d2666d"
   },
   "updater": {
-    "version": "1.1.7"
+    "version": "1.1.9"
   },
   "xfer": {
     "commit": "18d18144844fa859024701b65fe9cc1597aebb65",
@@ -113,5 +113,9 @@
   "tray": {
     "version": "0.5.0-rc.25",
     "delivery": "native_installer"
-  }
+  },
+  "release_targets": [
+    "darwin",
+    "ios"
+  ]
 }

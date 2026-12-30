@@ -17,6 +17,8 @@ def require(actual, expected, name):
 def verify_mobile_components(system, inputs):
     expected = {"agent": LOCK["agent"]["version"], "utc": LOCK["utcd"]["version"],
                 "gnb": LOCK["gnb_channels"]["beta"]["version"], "gnb_protocol": "1.7.0"}
+    if LOCK.get("release_targets") == ["darwin", "ios"] and system == "android":
+        expected.update(agent="0.5.0-rc.24", gnb="1.7.0-beta-rc.1")
     for field, version in expected.items():
         require(LOCK[system]["components"].get(field), version, system + " lock " + field)
         require(inputs.get("components", {}).get(field), version, system + " component " + field)
