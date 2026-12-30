@@ -423,8 +423,8 @@ fn accel_devices(body: &serde_json::Value) -> Result<Vec<AccelDevice>, String> {
 /// 托盘加速子菜单的展示快照（对齐 mynet_tray/tray.go accelMenuTextStructured）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccelMenuSnapshot {
+    pub legacy_session: bool,
     pub devices: Vec<AccelDevice>,
-    pub retry: bool,
     pub active_id: String,
     pub available: bool,
     pub title: String,
@@ -436,8 +436,8 @@ pub struct AccelMenuSnapshot {
 impl AccelMenuSnapshot {
     pub fn unknown() -> Self {
         Self {
+            legacy_session: false,
             devices: Vec::new(),
-            retry: true,
             active_id: String::new(),
             available: false,
             title: "加速：状态未知".to_string(),
@@ -483,8 +483,8 @@ impl AccelMenuSnapshot {
         };
 
         Self {
+            legacy_session: false,
             devices: Vec::new(),
-            retry: false,
             active_id: String::new(),
             available: true,
             title,
@@ -602,6 +602,8 @@ struct AccelStatusEnvelope {
 struct AccelStatusData {
     #[serde(default)]
     cloud_logged_in: bool,
+    #[serde(default)]
+    cloud_session_revision: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     active_exit_node_id: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
@@ -817,7 +819,16 @@ struct UpgradeStatusEnvelope {
     error: String,
 }
 
+const SESSION_EXPIRED: &str = "登录已失效，请重新登录";
+struct DeviceCache {
+    revision: String,
+    result: Result<Vec<AccelDevice>, String>,
+    until: Option<std::time::Instant>,
+    backoff: u64,
+}
+
 pub struct LocalApiClient {
+    device_cache: std::sync::Mutex<Option<DeviceCache>>,
     base: String,
     probe_client: Client,
     cmd_client: Client,
@@ -842,6 +853,7 @@ impl LocalApiClient {
             .expect("failed to build local API command client");
         Self {
             base,
+            device_cache: Default::default(),
             probe_client,
             cmd_client,
         }
@@ -1033,10 +1045,11 @@ impl LocalApiClient {
                     data.runtime.domains,
                     &data.runtime.exit_probe,
                 );
-                match self.fetch_accel_devices(data.cloud_logged_in) {
+                snap.legacy_session = data.cloud_logged_in && data.cloud_session_revision.is_empty();
+                match self.menu_devices(&data) {
                     Ok(devices) => snap.devices = devices,
                     Err(reason) => {
-                        snap.retry = data.cloud_logged_in && reason == ACCEL_UNAVAILABLE;
+                        snap.node = format!("加速设备：{reason}");
                         // Closing an active hook must still work offline.
                         if !data.runtime.active {
                             snap.available = false;
@@ -1047,7 +1060,7 @@ impl LocalApiClient {
                 if data.config.enabled && data.runtime.active {
                     if data.runtime.exit_probe.monitoring && !data.runtime.exit_probe.reachable {
                         snap.title = "加速：暂无可达出口".into();
-                    } else if !data.active_exit_node_id.is_empty() {
+                    } else if !snap.devices.is_empty() && !data.active_exit_node_id.is_empty() {
                         snap.active_id = data.active_exit_node_id;
                         let name = snap.devices.iter().find(|d| d.id == snap.active_id)
                             .map(|d| d.label.as_str()).unwrap_or(&snap.active_id);
@@ -1094,7 +1107,40 @@ impl LocalApiClient {
         env.data.ok_or_else(|| "加速状态不可用".to_string())
     }
 
-    fn fetch_accel_devices(&self, logged_in: bool) -> Result<Vec<AccelDevice>, String> {
+    fn menu_devices(&self, data: &AccelStatusData) -> Result<Vec<AccelDevice>, String> {
+        let mut cache = self.device_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if !data.cloud_logged_in {
+            *cache = None;
+            return Err("请先登录云端账号".into());
+        }
+        let revision = &data.cloud_session_revision;
+        let mut backoff = 5;
+        if let Some(entry) = cache.as_ref().filter(|c| c.revision == *revision) {
+            if entry.until.map_or(true, |t| std::time::Instant::now() < t) {
+                return entry.result.clone();
+            }
+            backoff = entry.backoff;
+        }
+        let mut retry_after = None;
+        let result = self.fetch_accel_devices(true, &mut retry_after);
+        let error = result.as_ref().err().map(String::as_str);
+        let seconds = match error {
+            Some(SESSION_EXPIRED) if !revision.is_empty() => None,
+            Some(ACCEL_UNAVAILABLE) => Some(backoff),
+            Some(_) => Some(retry_after.unwrap_or(60)),
+            None if revision.is_empty() => return result,
+            None => Some(30),
+        };
+        *cache = Some(DeviceCache {
+            revision: revision.clone(),
+            until: seconds.and_then(|s| std::time::Instant::now().checked_add(Duration::from_secs(s))),
+            backoff: if error == Some(ACCEL_UNAVAILABLE) { (backoff * 2).min(300) } else { 5 },
+            result: result.clone(),
+        });
+        result
+    }
+
+    fn fetch_accel_devices(&self, logged_in: bool, retry_after: &mut Option<u64>) -> Result<Vec<AccelDevice>, String> {
         if !logged_in {
             return Err("请先登录云端账号".into());
         }
@@ -1105,8 +1151,19 @@ impl LocalApiClient {
             .timeout(Duration::from_secs(8))
             .header(ORIGIN, self.origin())
             .send()
-            .and_then(|r| r.error_for_status())
             .map_err(|_| unavailable)?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED => return Err(SESSION_EXPIRED.into()),
+            StatusCode::TOO_MANY_REQUESTS => {
+                *retry_after = response.headers().get("Retry-After")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .map(|s| s.max(5));
+                return Err("请求过于频繁，稍后自动重试".into());
+            }
+            status if !status.is_success() => return Err(unavailable.into()),
+            _ => {}
+        }
         let body: serde_json::Value =
             serde_json::from_reader(response.take(MAX_CMD_BODY_BYTES as u64))
                 .map_err(|_| unavailable)?;
@@ -1124,7 +1181,7 @@ impl LocalApiClient {
         let want_start = !data.config.enabled || !data.runtime.active;
 
         if want_start {
-            self.fetch_accel_devices(data.cloud_logged_in)?;
+            self.fetch_accel_devices(data.cloud_logged_in, &mut None)?;
             self.post_json_checked(ACCEL_INSTALL_PATH, &serde_json::json!({}))?;
         }
 
@@ -1705,6 +1762,53 @@ mod tests {
             AccelMenuSnapshot::from_status(false, "stopped", false, 0, &ExitProbeBrief::default());
         assert_eq!(off.title, "加速：未开启");
         assert_eq!(off.action, "开启加速");
+    }
+
+    #[test]
+    fn tray_waits_for_new_session_and_caches_recovered_list() {
+        let (addr, calls) = spawn_test_server_seq(vec![
+            ("401 Unauthorized", "{}"),
+            ("200 OK", r#"{"success":true,"data":{"capability":{"effective_enabled":true},"devices":[{"node_id":"101","selectable":true}]}}"#),
+        ]);
+        let api = LocalApiClient::new(&addr);
+        let mut data: AccelStatusData = serde_json::from_str(
+            r#"{"cloud_logged_in":true,"cloud_session_revision":"a"}"#,
+        ).unwrap();
+        for _ in 0..5 {
+            assert_eq!(api.menu_devices(&data).unwrap_err(), SESSION_EXPIRED);
+        }
+        assert!(api.device_cache.lock().unwrap().as_ref().unwrap().until.is_none());
+        data.cloud_session_revision = "b".into();
+        for _ in 0..5 {
+            assert_eq!(api.menu_devices(&data).unwrap()[0].id, "101");
+        }
+        data.cloud_logged_in = false;
+        assert!(api.menu_devices(&data).is_err());
+        assert!(api.device_cache.lock().unwrap().is_none());
+        assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn tray_rate_limit_and_transient_failures_gate_event_bursts() {
+        let (addr, calls) = spawn_test_server_seq(vec![
+            ("429 Too Many Requests", "{}"),
+            ("429 Too Many Requests\r\nRetry-After: 127", "{}"),
+            ("503 Service Unavailable", "{}"),
+            ("503 Service Unavailable", "{}"),
+        ]);
+        let api = LocalApiClient::new(&addr);
+        let data: AccelStatusData = serde_json::from_str(r#"{"cloud_logged_in":true}"#).unwrap();
+        for seconds in [60, 127, 5, 10] {
+            let start = std::time::Instant::now();
+            for _ in 0..5 {
+                assert!(api.menu_devices(&data).is_err());
+            }
+            let mut cache = api.device_cache.lock().unwrap();
+            let until = &mut cache.as_mut().unwrap().until;
+            assert!(until.unwrap() >= start + Duration::from_secs(seconds));
+            *until = Some(start);
+        }
+        assert_eq!(calls.lock().unwrap().len(), 4);
     }
 
     #[test]

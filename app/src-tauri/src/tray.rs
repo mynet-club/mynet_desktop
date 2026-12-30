@@ -537,7 +537,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                             let mut guard = worker_state.lock().unwrap();
                             guard.accel_busy = false;
                         }
-                        let _ = wake.try_send(());
+                        let _ = wake.send(true);
                     });
                 }
             }
@@ -691,19 +691,21 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     let accel_app = app.handle().clone();
     thread::spawn(move || {
         let mut shown = None;
-        let mut retry = false;
+        let mut next_event = std::time::Instant::now();
+        // Login changes need not emit runtime events. Probe local status even
+        // on a quiet stream. The device cache gates all background cloud reads.
         loop {
-            // Remain idle on healthy streams. A failed read may otherwise
-            // leave a stale menu indefinitely if the daemon stays unchanged.
-            if retry {
-                if let Err(RecvTimeoutError::Disconnected) = accel_rx.recv_timeout(Duration::from_secs(3)) {
-                    break;
-                }
-            } else if accel_rx.recv().is_err() {
-                break;
+            // Bound status traffic even during event storms. Older daemons lack
+            // a session identifier, so never reuse their device lists across
+            // requests. Instead space out background probes. Clicks wake us now.
+            match accel_rx.recv_timeout(Duration::from_secs(15)) {
+                Err(RecvTimeoutError::Disconnected) => break,
+                Ok(false) if std::time::Instant::now() < next_event => continue,
+                _ => {}
             }
             let snap = accel_api.probe_acceleration_status();
-            retry = snap.retry;
+            next_event = std::time::Instant::now()
+                + Duration::from_secs(if snap.legacy_session { 15 } else { 2 });
             let next = (snap.devices.clone(), snap.active_id.clone());
             if shown.as_ref() != Some(&next) {
                 let _ = handles.devices.set_enabled(false);
@@ -732,7 +734,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                 let _ = node_tx.try_send(());
             }
             if matches!(kind, Kind::Snapshot | Kind::Runtime) {
-                let _ = accel_tx.try_send(());
+                let _ = accel_tx.try_send(false);
             }
         };
         while !QUITTING.load(Ordering::Relaxed) {
