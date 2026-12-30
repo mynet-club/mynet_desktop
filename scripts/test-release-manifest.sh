@@ -34,6 +34,10 @@ make_git_repo() {
   git -C "$_dir" rev-parse HEAD
 }
 
+# This test creates disposable repositories. A pre-push hook in a linked
+# worktree exports GIT_DIR, which otherwise redirects fixture commits into it.
+unset $(git rev-parse --local-env-vars)
+
 AGENT_REPO="$T/mynet_agent"
 GUI_REPO="$T/mynet_gui"
 GNB_REPO="$T/mynet_gnb"
