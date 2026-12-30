@@ -151,7 +151,7 @@ pub fn prompt_native_confirmation(input: &AssistantConfirmExecuteInput) -> Resul
     let target = if input.target_label.trim().is_empty() {
         safe_text(&input.target_device_id, 64)
     } else {
-        safe_text(&input.target_label, 64)
+        safe_text(&input.target_label, 300)
     };
     let summary = safe_text(&input.summary, 2048);
     let impact = safe_text(&input.impact_note, 180);
@@ -173,10 +173,9 @@ pub fn prompt_native_confirmation(input: &AssistantConfirmExecuteInput) -> Resul
     #[cfg(target_os = "macos")]
     {
         let script = format!(
-            "display dialog \"{}\" with title \"MyNet · {}\" buttons {{\"取消\", \"{}\"}} default button \"{}\" cancel button \"取消\"",
+            "display dialog \"{}\" with title \"MyNet · {}\" buttons {{\"取消\", \"{}\"}} default button \"取消\" cancel button \"取消\"",
             escape_applescript(&body),
             escape_applescript(&title),
-            escape_applescript(&confirm_btn),
             escape_applescript(&confirm_btn),
         );
         let output = Command::new("osascript")
@@ -196,6 +195,7 @@ pub fn prompt_native_confirmation(input: &AssistantConfirmExecuteInput) -> Resul
         if let Ok(output) = Command::new("zenity")
             .args([
                 "--question",
+                "--default-cancel",
                 "--title",
                 &format!("MyNet · {title}"),
                 "--text",
@@ -217,7 +217,7 @@ pub fn prompt_native_confirmation(input: &AssistantConfirmExecuteInput) -> Resul
         let ps_body = body.replace('\'', "''");
         let ps_title = format!("MyNet · {title}").replace('\'', "''");
         let ps = format!(
-            "Add-Type -AssemblyName PresentationFramework; $r = [System.Windows.MessageBox]::Show('{ps_body}','{ps_title}','YesNo','Question'); if ($r -eq 'Yes') {{ exit 0 }} else {{ exit 1 }}"
+            "Add-Type -AssemblyName PresentationFramework; $r = [System.Windows.MessageBox]::Show('{ps_body}','{ps_title}','YesNo','Question','No'); if ($r -eq 'Yes') {{ exit 0 }} else {{ exit 1 }}"
         );
         let output = Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
@@ -358,7 +358,7 @@ pub fn confirm_and_execute_with_token(
         verified: exec_json["verified"].as_bool().unwrap_or(false),
         revision: exec_json["revision"].as_i64().unwrap_or(0),
         code: exec_json["code"].as_str().unwrap_or("").to_string(),
-        message: exec_json["message"].as_str().unwrap_or("").to_string(),
+        message: exec_json["message"].as_str().or_else(|| exec_json["result"]["message"].as_str()).unwrap_or("").to_string(),
         result: exec_json.get("result").cloned().unwrap_or(serde_json::Value::Null),
         recovery_spec: exec_json
             .get("recovery_spec")
@@ -369,7 +369,7 @@ pub fn confirm_and_execute_with_token(
 
 /// Interactive Desktop confirmation + execution entry point.
 // Build the native prompt from the daemon's stored preview, never WebView labels.
-fn native_preview(
+pub(crate) fn native_preview(
     api: &LocalApiClient,
     token: &str,
     input: &AssistantConfirmExecuteInput,
@@ -465,6 +465,14 @@ pub fn confirm_and_execute_interactive(
     if !addr.is_some_and(|a| a.ip().is_loopback()) && api.base() != "localhost:8096" {
         return Err("可信确认仅用于本机服务".into());
     }
+    let token = interactive_token(api)
+        .ok_or_else(|| "请先授权本机可信助手".to_string())?;
+    run_dialog(api, &token, input)
+}
+
+pub(crate) fn interactive_token(api: &LocalApiClient) -> Option<String> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = api;
     let token = read_assistant_token();
     // The macOS system service owns /opt/mynet/var (0700). Only request
     // elevation for the installed daemon, after an explicit confirmation.
@@ -481,11 +489,17 @@ pub fn confirm_and_execute_interactive(
         let value = String::from_utf8(result.stdout).ok()?.trim().to_owned();
         (value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit())).then_some(value)
     });
-    let token = token
-        .ok_or_else(|| "未检测到本机可信助手令牌，请确认 mynetd 已升级并正常运行".to_string())?;
-    let display = native_preview(api, &token, input)?;
+    token
+}
+
+pub(crate) fn run_dialog(api: &LocalApiClient, token: &str, input: &AssistantConfirmExecuteInput) -> Result<AssistantConfirmExecuteOutput, String> {
+    let display = native_preview(api, token, input)?;
     let confirmed = prompt_native_confirmation(&display)?;
     if !confirmed {
+        let (status, _) = post_with_bearer(api, token, ASSISTANT_CANCEL_PATH, &serde_json::json!({
+            "operation_id": input.operation_id, "actor_id": input.actor_id, "session_id": input.session_id,
+        }))?;
+        if status != 200 { return Err("未确认升级，取消回执不可用，请核验原操作".into()); }
         return Ok(AssistantConfirmExecuteOutput {
             success: false,
             cancelled: true,
@@ -501,7 +515,7 @@ pub fn confirm_and_execute_interactive(
         });
     }
     let event_id = generate_host_event_id();
-    confirm_and_execute_with_token(api, &token, input, &event_id)
+    confirm_and_execute_with_token(api, token, input, &event_id)
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ mod runtime_events;
 mod transfer;
 pub mod tray;
 pub mod tray_lock;
+mod upgrade_inbox;
 pub mod updater;
 
 use assistant_auth::{

@@ -322,6 +322,9 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     let transfer = MenuItem::with_id(app, "xfer", "文件快传与相册备份", true, None::<&str>)?;
     #[cfg(target_os = "macos")]
     let album = MenuItem::with_id(app, "album-library", "相册备份目录…", true, None::<&str>)?;
+    let inbox = MenuItem::with_id(
+        app, "assistant-inbox", crate::upgrade_inbox::ENABLE, true, None::<&str>,
+    )?;
     let check_update = MenuItem::with_id(app, ID_CHECK_UPDATE, "检查更新", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, ID_RELOAD, "重新加载页面", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, ID_QUIT, "退出应用", true, None::<&str>)?;
@@ -351,6 +354,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             &accel_submenu,
             &sep3,
             &autostart,
+            &inbox,
             &check_update,
             &reload,
             &sep4,
@@ -402,6 +406,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         menu.insert(&album, 11)?;
     }
 
+    crate::upgrade_inbox::start(Arc::clone(&api), false, inbox.clone());
     let click_api = Arc::clone(&api);
     let click_handles = Arc::clone(&handles);
     let click_state = Arc::clone(&state);
@@ -576,6 +581,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                 }
                 sync_autostart_menu(app_handle, &click_handles.autostart);
             }
+            "assistant-inbox" => crate::upgrade_inbox::start(Arc::clone(&click_api), true, inbox.clone()),
             ID_CHECK_UPDATE => {
                 updater::on_tray_update_click(
                     app_handle.clone(),
