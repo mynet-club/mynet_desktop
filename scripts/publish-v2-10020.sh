@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run from the source checkout. Only the publisher crosses SSH, never the stage.
+# Run from the source checkout. Test signed GUI packages locally before remote publication.
 set -eu
 host=root@192.168.100.20
 case "${1:-}" in
@@ -10,6 +10,7 @@ stage=${2:-}
 lock="$(dirname "$0")/../release-lock.json"
 case "${3:-}" in
   "") ;;
+  gui-rc30) lock="$(dirname "$0")/../releases/gui-rc30/release-lock.json" ;;
   updater-1.1.8) lock="$(dirname "$0")/../releases/updater-1.1.8/release-lock.json" ;;
   *) echo "Unknown release lock" >&2; exit 2 ;;
 esac
@@ -27,11 +28,25 @@ else
 fi
 dir=$(ssh "$host" 'mktemp -d /opt/mynet-club/.publish-v2.XXXXXXXX')
 case "$dir" in /opt/mynet-club/.publish-v2.????????) ;; *) exit 1 ;; esac
+tmp=$(mktemp -d)
 cleanup() {
-  ssh -n "$host" "rm -f '$dir/package-release-v2.py' '$dir/release-lock.json'; rmdir '$dir'" || :
+  rm -rf "$tmp"
+  ssh -n "$host" "rm -f '$dir/gui-regressions.json' '$dir'/gui-tested-*.json '$dir/package-release-v2.py' '$dir/release-lock.json'; rmdir '$dir'" || :
 }
 trap cleanup EXIT
 rsync -az "$(dirname "$0")/package-release-v2.py" "$lock" "$host:$dir/"
+if [ "$action" = publish ] && ssh -n "$host" "test -d '$stage/packages/mynet-gui'"; then
+  scripts=$(dirname "$0")
+  rsync -az "$host:$stage/packages/mynet-gui/" "$tmp/packages/"
+  rsync -az "$host:/opt/secrets/mynet-release-signing/ed25519.pub" "$tmp/pub"
+  for pkg in "$tmp"/packages/*; do
+    PATH="/opt/homebrew/opt/openssl@3/bin:$PATH" env -u CTL_TOKEN python3 "$scripts/gui-regression.py" \
+      "$pkg" --pub "$tmp/pub" --receipt "$tmp/result.json"
+    digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$tmp/result.json")
+    mv "$tmp/result.json" "$tmp/gui-tested-$digest.json"
+  done
+  rsync -az "$scripts/gui-regressions.json" "$tmp"/gui-tested-*.json "$host:$dir/"
+fi
 # Pass the token only via SSH stdin. The remote script and build tree never store it.
 printf '%s' "${CTL_TOKEN:-}" | ssh -o ServerAliveInterval=15 "$host" \
   "CTL_TOKEN=\$(cat) python3 '$dir/package-release-v2.py' publish ${flag:-} \

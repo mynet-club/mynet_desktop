@@ -101,7 +101,34 @@ class CTLDouble(BaseHTTPRequestHandler):
         self.send_body(201)
 
 
+def test_gui_receipts():
+    original = release.__file__
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            release.__file__ = str(root / SCRIPT.name)
+            (root / "gui-regressions.json").write_text('[{"id":"ownership"}]')
+            digest = "a" * 64
+            packages = {("mynet-gui", "fixture"): ({"sha256": digest}, root / "pkg.tgz")}
+            receipt = root / f"gui-tested-{digest}.json"
+            valid = dict(sha256=digest, checks=["ownership"], inventories=["full", "partial"])
+            for change in (None, dict(sha256="b" * 64), dict(checks=[]), dict(inventories=["full"])):
+                if change:
+                    receipt.write_text(json.dumps(valid | change))
+                try:
+                    release.check_gui_release(packages, None, root)
+                except ValueError as error:
+                    assert "GUI regression results" in str(error)
+                else:
+                    raise AssertionError("Accepted invalid GUI test results")
+            receipt.write_text(json.dumps(valid))
+            release.check_gui_release(packages, None, root)
+    finally:
+        release.__file__ = original
+
+
 def main():
+    test_gui_receipts()
     with tempfile.TemporaryDirectory(prefix="test-pu09-") as tmp:
         base = Path(tmp)
         key, public = base / "key", base / "public"

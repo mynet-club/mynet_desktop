@@ -139,3 +139,18 @@ sh scripts/build-v2-openwrt-matrix.sh \
 在隔离工作区核对上面的 Beta 来源锁。只验证组件时选择 `--os darwin --arch "arm64 amd64" --packages gnb --gnb-version 1.7.0-beta-rc.1`，宿主版本单独传入。仅内部测试在这一条构建命令前设置 `MYNET_GNB_TEST_ADHOC=1`，并使用临时测试包密钥。Darwin 原生构建为每个目标创建临时工具目录，对四个程序分别检查单一架构，执行 strip、临时签名和严格验签。Linux 交叉构建沿用 osxcross 和 rcodesign。两种路径的测试包都不得进入发布索引。
 
 Mach-O 临时签名只供本地执行。包签名、原版升级器信任、Apple 分发签名和公证须分别核验。不要用测试信任替换在用信任。已装同版本异构建时保留拒绝结果，不强制覆盖。
+
+### GUI 发布前回归检查
+
+向正式 CTL 发布含 mynet-gui 的 v2 制品时，单包和整版均须通过以下检查。工作站需要 OpenSSL 3、Python Playwright 1.48 以上和 Chromium（python3 -m playwright install chromium）。
+
+1. 在 gui-regressions.json 维护历史缺陷、修复提交和预期行为。每项在 gui-regression.py 的 CHECKS 中注册同名断言，顺序一致。新增缺陷先用旧签名包验证可复现，再用修复包验证通过。
+2. 发布器验签后，在 Chromium 中加载待发布归档中的 /gui/lite，用模拟接口分别验证完整与部分设备清单。禁止连接真实用户数据。缺依赖、清单不匹配、断言失败或包摘要不一致均阻断上传。
+
+通过 publish-v2-10020.sh 发布时，工作站从编译机取回 GUI 制品和公钥，自动测试并将结果传入本次独立临时目录，远端按 SHA-256、检查项和两种场景核对。直接在源码目录运行 package-release-v2.py publish 时自动执行同一测试。verify-only 仅回读。单独验证可运行
+
+```sh
+python3 scripts/gui-regression.py "$GUI_PACKAGE_DIR" --pub "$PUBLIC_KEY" --receipt "$TEMP_DIR/result.json"
+```
+
+GUI 2.2.0-rc.30 使用 releases/gui-rc30/release-lock.json，远程发布脚本第三参数为 gui-rc30。后续版本需使用对应的新锁文件。

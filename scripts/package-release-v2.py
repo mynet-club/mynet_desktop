@@ -703,6 +703,31 @@ def check_public_beta(lock, pub, indexes):
             "Only beta indexes are authorized")
 
 
+def check_gui_release(packages, pub_path, work):
+    scripts = Path(__file__).resolve().parent
+    for (product, _), (candidate, archive) in packages.items():
+        if product != "mynet-gui":
+            continue
+        checks = json.loads((scripts / "gui-regressions.json").read_text())
+        ids = [entry["id"] for entry in checks]
+        require(ids and len(set(ids)) == len(ids), "Invalid GUI regression list")
+        digest = candidate["sha256"]
+        runner = scripts / "gui-regression.py"
+        if runner.exists():
+            receipt = work / (digest + ".json")
+            env = os.environ.copy()
+            env.pop("CTL_TOKEN", None)
+            subprocess.run([sys.executable, str(runner), str(archive.parent), "--pub", str(pub_path),
+                            "--receipt", str(receipt)], env=env, check=True)
+        else:
+            # The SSH wrapper creates a fresh publisher directory for each run.
+            receipt = scripts / ("gui-tested-" + digest + ".json")
+        require(receipt.is_file() and json.loads(receipt.read_text()) == {
+            "sha256": digest, "checks": ids, "inventories": ["full", "partial"]
+        }, "Missing or mismatched GUI regression results")
+        print(f"GUI regressions verified: {digest}", flush=True)
+
+
 def publish(args):
     token = "" if args.verify_only else os.environ.get("CTL_TOKEN", "")
     require(args.verify_only or token and "\n" not in token and "\r" not in token, "Set CTL_TOKEN in the environment")
@@ -712,6 +737,8 @@ def publish(args):
         indexes, packages, bundles, installers = stage_entries(stage, verify, args.lock)
         if urlsplit(args.ctl).hostname not in ("127.0.0.1", "::1", "localhost"):
             check_public_beta(args.lock, pub, indexes)
+            if not args.verify_only:
+                check_gui_release(packages, args.pub, Path(directory))
         client = CTL(args.ctl, token, Path(directory))
         index_jobs = []
         for path, doc in indexes:

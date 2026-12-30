@@ -1,0 +1,5 @@
+[
+  {"id":"lite-peer-ownership","fix":"207bf4a","description":"未知归属的对端不出现在极简首页，完整和部分设备清单均需验证"},
+  {"id":"lite-rename","fix":"d8767b1","description":"本机保留修改名称，不能恢复旧的设备网络设置入口"},
+  {"id":"lite-utc","fix":"4513797","description":"UTC 组网加速的管理连接和开关独立于 AI 加速"}
+]
