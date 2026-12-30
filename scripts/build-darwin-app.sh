@@ -28,6 +28,17 @@ cargo build --locked --release --target "$target" -j4
 dest="$PWD/target/release/bundle/macos/MyNet Desktop.app"
 mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources"
 install -m 755 "target/$target/release/mynet-desktop" "$dest/Contents/MacOS/"
+# Build the same unprivileged Xfer receiver for the selected architecture.
+workspace=$(dirname "$root")
+ffi="$workspace/mynet_xfer"
+cargo build --locked --manifest-path "$ffi/Cargo.toml" --target-dir "$ffi/target" --target "$target" --release -p xfer-ffi
+case "$arch" in
+  arm64) cc=oa64-clang ;;
+  amd64) cc=o64-clang ;;
+esac
+(cd "$workspace/mynet_agent" && CGO_ENABLED=1 CC="$cc" GOOS=darwin GOARCH="$arch" \
+  CGO_LDFLAGS="-L$ffi/target/$target/release" go build -tags mynet_xfer -trimpath \
+  -o "$dest/Contents/MacOS/mynet-xfer-panel" ./cmd/mynet-xfer-panel)
 install -m 644 "$root/assets/AppIcon.icns" "$dest/Contents/Resources/"
 python3 - "$dest" <<'PY'
 import json, os, pathlib, plistlib, sys

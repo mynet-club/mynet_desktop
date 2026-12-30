@@ -4,6 +4,8 @@ pub mod daemon;
 pub mod local_api;
 pub mod navigation;
 mod runtime_events;
+#[cfg(target_os = "macos")]
+mod transfer;
 pub mod tray;
 pub mod tray_lock;
 pub mod updater;
@@ -194,6 +196,12 @@ pub fn run() {
                 .build()?;
 
             tray::setup_tray(app, setup_api)?;
+            #[cfg(target_os = "macos")]
+            if std::env::args().any(|a| a == "--xfer") {
+                transfer::show(app.handle());
+            } else {
+                transfer::start();
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -205,6 +213,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building MyNet Desktop")
         .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, RunEvent::Exit) { transfer::stop(); }
             if let RunEvent::ExitRequested { api, code, .. } = event {
                 if code.is_none() {
                     api.prevent_exit();

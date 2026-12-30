@@ -315,6 +315,8 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         true,
         None::<&str>,
     )?;
+    #[cfg(target_os = "macos")]
+    let transfer = MenuItem::with_id(app, "xfer", "文件快传与相册备份", true, None::<&str>)?;
     let check_update = MenuItem::with_id(app, ID_CHECK_UPDATE, "检查更新", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, ID_RELOAD, "重新加载页面", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, ID_QUIT, "退出应用", true, None::<&str>)?;
@@ -338,6 +340,8 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             &panel,
             &pro_panel,
             &cloud_nodes,
+            #[cfg(target_os = "macos")]
+            &transfer,
             &diag,
             &accel_submenu,
             &sep3,
@@ -397,6 +401,8 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         .tooltip("MyNet Desktop")
         .show_menu_on_left_click(true)
         .on_menu_event(move |app_handle, event| match event.id().as_ref() {
+            #[cfg(target_os = "macos")]
+            "xfer" => crate::transfer::show(app_handle),
             ID_TOGGLE => {
                 let (start_svc, op_opt) = {
                     let mut guard = click_state.lock().unwrap();
