@@ -114,6 +114,9 @@ pub fn request_clean_quit<R: Runtime>(
 }
 
 pub fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if QUITTING.load(Ordering::Relaxed) {
+        return;
+    }
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();

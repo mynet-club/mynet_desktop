@@ -213,6 +213,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building MyNet Desktop")
         .run(|app_handle, event| {
+            // Dock 重开时，即使其他窗口可见，也要恢复被关闭按钮隐藏的主窗口。
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                tray::focus_main_window(app_handle);
+            }
             #[cfg(target_os = "macos")]
             if matches!(event, RunEvent::Exit) { transfer::stop(); }
             if let RunEvent::ExitRequested { api, code, .. } = event {
