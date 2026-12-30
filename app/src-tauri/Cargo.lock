@@ -2368,6 +2368,7 @@ name = "mynet-desktop"
 version = "0.5.0-rc.24.1"
 dependencies = [
  "reqwest 0.12.28",
+ "security-framework",
  "serde",
  "serde_json",
  "tauri",

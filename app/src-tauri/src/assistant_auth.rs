@@ -493,8 +493,15 @@ pub(crate) fn interactive_token(api: &LocalApiClient) -> Option<String> {
 }
 
 pub(crate) fn run_dialog(api: &LocalApiClient, token: &str, input: &AssistantConfirmExecuteInput) -> Result<AssistantConfirmExecuteOutput, String> {
+    run_dialog_guarded(api, token, input, || true)
+}
+
+pub(crate) fn run_dialog_guarded(
+    api: &LocalApiClient, token: &str, input: &AssistantConfirmExecuteInput,
+    authorized: impl Fn() -> bool,
+) -> Result<AssistantConfirmExecuteOutput, String> {
     let display = native_preview(api, token, input)?;
-    let confirmed = prompt_native_confirmation(&display)?;
+    let confirmed = authorized() && prompt_native_confirmation(&display)? && authorized();
     if !confirmed {
         let (status, _) = post_with_bearer(api, token, ASSISTANT_CANCEL_PATH, &serde_json::json!({
             "operation_id": input.operation_id, "actor_id": input.actor_id, "session_id": input.session_id,
