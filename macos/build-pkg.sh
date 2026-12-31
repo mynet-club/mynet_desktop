@@ -178,6 +178,9 @@ else
 ICNS_SRC="$SCRIPT_DIR/../assets/AppIcon.icns"
 [ -s "$ICNS_SRC" ] || { echo "Missing AppIcon.icns: run node scripts/build-macos-icon.cjs" >&2; exit 1; }
 install -m 644 "$ICNS_SRC" "$APP/Resources/AppIcon.icns"
+if [ -s "$SCRIPT_DIR/../assets/Assets.car" ]; then
+  install -m 644 "$SCRIPT_DIR/../assets/Assets.car" "$APP/Resources/Assets.car"
+fi
 cat > "$APP/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

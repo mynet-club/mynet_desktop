@@ -51,13 +51,16 @@ elif [ -d "$album" ]; then
   rm -rf "$album"
 fi
 install -m 644 "$root/assets/AppIcon.icns" "$dest/Contents/Resources/"
+if [ -s "$root/assets/Assets.car" ]; then
+  install -m 644 "$root/assets/Assets.car" "$dest/Contents/Resources/"
+fi
 python3 - "$dest" <<'PY'
 import json, os, pathlib, plistlib, sys
 cfg = json.loads(pathlib.Path('tauri.conf.json').read_text())
 info = dict(CFBundleIdentifier=cfg['identifier'], CFBundleExecutable='mynet-desktop',
             CFBundleName=cfg['productName'], CFBundleDisplayName=cfg['productName'],
             CFBundleVersion=cfg['version'], CFBundleShortVersionString=cfg['version'],
-            CFBundleIconFile='AppIcon.icns', CFBundlePackageType='APPL',
+            CFBundleIconFile='AppIcon', CFBundleIconName='AppIcon', CFBundlePackageType='APPL',
             LSMinimumSystemVersion=os.environ['MACOSX_DEPLOYMENT_TARGET'],
             NSHighResolutionCapable=True, CFBundleInfoDictionaryVersion='6.0')
 pathlib.Path(sys.argv[1], 'Contents', 'Info.plist').write_bytes(plistlib.dumps(info))
