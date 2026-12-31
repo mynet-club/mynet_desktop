@@ -169,11 +169,17 @@ def check_locked_package(manifest, lock):
             f"{name} version or source does not match release lock")
     if name in ("mynet-desktop", "mynet-tray") and lock[name[6:]].get("delivery") == "online_shell":
         expected = {"meta/shell-identity.json", "shell/binary"}
+        optional = set()
         if platform == "darwin":
             expected.update({"shell/icon", "shell/seal", "shell/info"})
+            optional.add("shell/assets_car")
+            if name == "mynet-desktop":
+                optional.add("shell/xfer_panel")
+        actual = set(manifest["files"])
         require(platform in ("windows", "darwin") and commit and
                 manifest["install"]["min_updater_version"] == "1.1.8" and
-                set(manifest["files"]) == expected, "Missing or invalid online shell payload")
+                expected.issubset(actual) and actual.issubset(expected | optional),
+                "Missing or invalid online shell payload")
     if name == "mynet-gui":
         require(target.get("platform_independent") is True and platform == "any" and target["arch"] == "all",
                 "GUI must be a shared any/all package")
