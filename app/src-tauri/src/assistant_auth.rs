@@ -367,6 +367,19 @@ pub fn confirm_and_execute_with_token(
     })
 }
 
+fn cancellation_task<'a>(preview: &'a serde_json::Value, target: &str) -> Result<&'a str, String> {
+    let task = preview["task_id"].as_str()
+        .filter(|v| v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("无效的巡检任务号")?;
+    if target != format!("network:task={task}")
+        || preview["task_status"]["task_id"] != task
+        || preview["task_status"]["state"] != "running"
+    {
+        return Err("巡检任务已变化，请刷新后重试".into());
+    }
+    Ok(task)
+}
+
 /// Interactive Desktop confirmation + execution entry point.
 // Build the native prompt from the daemon's stored preview, never WebView labels.
 pub(crate) fn native_preview(
@@ -427,6 +440,14 @@ pub(crate) fn native_preview(
             display.confirm_label = "确认升级".into();
             display.impact_note = "管理服务将重启，连接可能短暂中断。仅提交一次，随后需核验版本和原节点身份。".into();
             format!("MyNet Agent  {from} → {to}（{channel}）\n保留节点身份和配置，不安装 LuCI，不重新认领。")
+        }
+        Some("network.task.cancel") => {
+            let task = cancellation_task(preview, &input.target_device_id)?;
+            display.title = "取消后台巡检".into();
+            display.target_label = format!("本机巡检 · {task}");
+            display.confirm_label = "取消巡检".into();
+            display.impact_note = "将停止剩余检查，已完成的检查不会撤销。".into();
+            format!("停止巡检任务 {task}？")
         }
         Some("local.accel.toggle") => match preview["target_enabled"].as_bool() {
             Some(true) => "开启本机域名加速，已配置域名将使用加速策略。".into(),
@@ -532,6 +553,17 @@ mod tests {
     use std::net::{Ipv4Addr, SocketAddr, TcpListener};
     use std::sync::{Arc, Mutex};
     use std::thread;
+
+    #[test]
+    fn cancellation_binds_running_task_to_stored_target() {
+        let id = "abcdef0123456789abcdef0123456789";
+        let mut v = serde_json::json!({"task_id":id, "task_status":{"task_id":id, "state":"running"}});
+        let target = format!("network:task={id}");
+        assert_eq!(cancellation_task(&v, &target).unwrap(), id);
+        assert!(cancellation_task(&v, "network:task=other").is_err());
+        v["task_status"]["state"] = "completed".into();
+        assert!(cancellation_task(&v, &target).is_err());
+    }
 
     #[test]
     fn strip_sensitive_fields_removes_nonce_recursively() {
