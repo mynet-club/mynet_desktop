@@ -12,6 +12,7 @@ case "${3:-}" in
   "") ;;
   gui-rc30) lock="$(dirname "$0")/../releases/gui-rc30/release-lock.json" ;;
   native-rc31) lock="$(dirname "$0")/../releases/native-rc31/release-lock.json" ;;
+  native-rc32) lock="$(dirname "$0")/../releases/native-rc32/release-lock.json" ;;
   updater-1.1.8) lock="$(dirname "$0")/../releases/updater-1.1.8/release-lock.json" ;;
   *) echo "Unknown release lock" >&2; exit 2 ;;
 esac

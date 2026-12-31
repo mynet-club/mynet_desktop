@@ -31,6 +31,7 @@ const ID_ACCEL_STATUS: &str = "tray_accel_status";
 const ID_ACCEL_NODE: &str = "tray_accel_node";
 const ID_ACCEL_DNS: &str = "tray_accel_dns";
 const ID_ACCEL_TOGGLE: &str = "tray_accel_toggle";
+const ID_ACCEL_RESTART: &str = "tray_accel_restart";
 const ACCEL_DEVICE_PREFIX: &str = "tray_accel_device_";
 const ID_ACCEL_MANAGE: &str = "tray_accel_manage";
 const ID_PANEL: &str = "tray_panel";
@@ -79,6 +80,7 @@ struct TrayMenuHandles<R: Runtime> {
     accel_node: MenuItem<R>,
     accel_dns: MenuItem<R>,
     accel_toggle: MenuItem<R>,
+    accel_restart: MenuItem<R>,
     devices: Submenu<R>,
     autostart: MenuItem<R>,
     check_update: MenuItem<R>,
@@ -264,9 +266,11 @@ fn apply_accel_to_menu<R: Runtime>(
     if accel_busy {
         let _ = handles.accel_toggle.set_text("正在更新加速…");
         let _ = handles.accel_toggle.set_enabled(false);
+        let _ = handles.accel_restart.set_enabled(false);
     } else {
         let _ = handles.accel_toggle.set_text(&snap.action);
         let _ = handles.accel_toggle.set_enabled(snap.available);
+        let _ = handles.accel_restart.set_enabled(snap.can_restart);
     }
 }
 
@@ -286,6 +290,8 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     let accel_dns = MenuItem::with_id(app, ID_ACCEL_DNS, "DNS：—", false, None::<&str>)?;
     let accel_toggle =
         MenuItem::with_id(app, ID_ACCEL_TOGGLE, "开启加速", false, None::<&str>)?;
+    let accel_restart =
+        MenuItem::with_id(app, ID_ACCEL_RESTART, "重启加速", false, None::<&str>)?;
     let devices = Submenu::new(app, "切换加速设备", false)?;
     let accel_manage =
         MenuItem::with_id(app, ID_ACCEL_MANAGE, "管理加速与域名", true, None::<&str>)?;
@@ -301,6 +307,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             &accel_dns,
             &accel_sep,
             &accel_toggle,
+            &accel_restart,
             &devices,
             &accel_manage,
         ],
@@ -373,6 +380,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
         accel_node,
         accel_dns,
         accel_toggle,
+        accel_restart,
         devices,
         autostart,
         check_update,
@@ -505,7 +513,11 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                     });
                 }
             }
-            id if id == ID_ACCEL_TOGGLE || id.starts_with(ACCEL_DEVICE_PREFIX) => {
+            id if id == ID_ACCEL_TOGGLE
+                || id == ID_ACCEL_RESTART
+                || id.starts_with(ACCEL_DEVICE_PREFIX) =>
+            {
+                let is_restart = id == ID_ACCEL_RESTART;
                 let device = id.strip_prefix(ACCEL_DEVICE_PREFIX).map(str::to_owned);
                 let should_run = {
                     let mut guard = click_state.lock().unwrap();
@@ -517,8 +529,13 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                     }
                 };
                 if should_run {
-                    let _ = click_handles.accel_toggle.set_text("正在更新加速…");
+                    let _ = click_handles.accel_toggle.set_text(if is_restart {
+                        "正在重启加速…"
+                    } else {
+                        "正在更新加速…"
+                    });
                     let _ = click_handles.accel_toggle.set_enabled(false);
+                    let _ = click_handles.accel_restart.set_enabled(false);
                     let _ = click_handles.devices.set_enabled(false);
                     let label = click_handles.accel_node.clone();
 
@@ -526,9 +543,13 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
                     let wake = click_accel.clone();
                     let worker_state = Arc::clone(&click_state);
                     thread::spawn(move || {
-                        let result = match device {
-                            Some(id) => worker_api.select_accel_device(&id),
-                            None => worker_api.toggle_acceleration().map(|_| ()),
+                        let result = if is_restart {
+                            worker_api.restart_acceleration()
+                        } else {
+                            match device {
+                                Some(id) => worker_api.select_accel_device(&id),
+                                None => worker_api.toggle_acceleration().map(|_| ()),
+                            }
                         };
                         if result.is_err() {
                             let _ = label.set_text("加速操作失败，请在面板检查");

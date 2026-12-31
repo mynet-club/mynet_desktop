@@ -17,6 +17,7 @@ pub const ACCEL_STATUS_PATH: &str = "/api/v1/acceleration/status";
 pub const ACCEL_INSTALL_PATH: &str = "/api/v1/acceleration/install";
 pub const ACCEL_CONFIG_PATH: &str = "/api/v1/acceleration";
 pub const ACCEL_APPLY_PATH: &str = "/api/v1/acceleration/apply";
+pub const ACCEL_RESTART_PATH: &str = "/api/v1/acceleration/restart";
 pub const UPGRADE_STATUS_PATH: &str = "/api/v1/upgrade/status";
 pub const UPGRADE_PLAN_PATH: &str = "/api/v1/upgrade/plan";
 pub const UPGRADE_CHECK_PATH: &str = "/api/v1/upgrade/check";
@@ -427,6 +428,7 @@ pub struct AccelMenuSnapshot {
     pub devices: Vec<AccelDevice>,
     pub active_id: String,
     pub available: bool,
+    pub can_restart: bool,
     pub title: String,
     pub action: String,
     pub dns: String,
@@ -440,6 +442,7 @@ impl AccelMenuSnapshot {
             devices: Vec::new(),
             active_id: String::new(),
             available: false,
+            can_restart: false,
             title: "加速：状态未知".to_string(),
             action: "加速状态不可用".to_string(),
             dns: "DNS：状态未知".to_string(),
@@ -487,6 +490,7 @@ impl AccelMenuSnapshot {
             devices: Vec::new(),
             active_id: String::new(),
             available: true,
+            can_restart: wanted,
             title,
             action,
             dns,
@@ -1046,12 +1050,14 @@ impl LocalApiClient {
                     &data.runtime.exit_probe,
                 );
                 snap.legacy_session = data.cloud_logged_in && data.cloud_session_revision.is_empty();
+                snap.can_restart = data.config.enabled;
                 match self.menu_devices(&data) {
                     Ok(devices) => snap.devices = devices,
                     Err(reason) => {
                         snap.node = format!("加速设备：{reason}");
-                        // Closing an active hook must still work offline.
-                        if !data.runtime.active {
+                        // Stopping an active hook or restarting an already-enabled hook
+                        // must stay available offline so cloud/DNS failures never self-lock.
+                        if !data.runtime.active && !data.config.enabled {
                             snap.available = false;
                             snap.action = reason;
                         }
@@ -1175,9 +1181,26 @@ impl LocalApiClient {
         self.post_json_checked("/api/v1/acceleration/device", &serde_json::json!({"node_id":id}))
     }
 
-    /// A paused hook needs a retry. Closing an active hook must work offline.
+    pub fn clear_accel_device_cache(&self) {
+        let mut cache = self.device_cache.lock().unwrap_or_else(|e| e.into_inner());
+        *cache = None;
+    }
+
+    /// 本地重启已开启的桌面加速，不依赖云端权限校验，避免控制面与数据面自锁。
+    pub fn restart_acceleration(&self) -> Result<(), String> {
+        self.post_json_checked(ACCEL_RESTART_PATH, &serde_json::json!({}))?;
+        self.clear_accel_device_cache();
+        Ok(())
+    }
+
+    /// A paused/broken hook restarts locally offline; closing an active hook also works offline.
     pub fn toggle_acceleration(&self) -> Result<bool, String> {
         let data = self.fetch_acceleration_data()?;
+        // 本机已开启但 runtime 未生效（挂死/暂停/被外部覆盖）：直接走本地重启，不依赖云端。
+        if data.config.enabled && !data.runtime.active {
+            self.restart_acceleration()?;
+            return Ok(true);
+        }
         let want_start = !data.config.enabled || !data.runtime.active;
 
         if want_start {
@@ -1194,6 +1217,9 @@ impl LocalApiClient {
         };
         self.put_json_checked(ACCEL_CONFIG_PATH, &put_body)?;
         self.post_json_checked(ACCEL_APPLY_PATH, &serde_json::json!({}))?;
+        if !want_start {
+            self.clear_accel_device_cache();
+        }
 
         Ok(want_start)
     }
@@ -1880,6 +1906,68 @@ mod tests {
             put_json["custom_domains"],
             serde_json::json!(["*.example.com"])
         );
+    }
+
+    #[test]
+    fn probe_acceleration_keeps_restart_and_stop_unlocked_when_cloud_unavailable() {
+        // 1. 本机已开启但 runtime 挂了，云端 /devices 503：不能把恢复按钮锁死。
+        let (addr, _) = spawn_test_server_seq(vec![
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"cloud_logged_in":true,"cloud_session_revision":"r1","config":{"enabled":true},"runtime":{"state":"failed","active":false}}}"#,
+            ),
+            ("503 Service Unavailable", "{}"),
+        ]);
+        let snap = LocalApiClient::new(&addr).probe_acceleration_status();
+        assert!(snap.available, "enabled+inactive must remain actionable offline");
+        assert!(snap.can_restart, "enabled must allow local restart offline");
+        assert_eq!(snap.action, "启动加速");
+        assert!(snap.node.contains(ACCEL_UNAVAILABLE));
+
+        // 2. 本机已开启且运行中，云端 /devices 503：关闭和重启都必须保持可用。
+        let (addr, _) = spawn_test_server_seq(vec![
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"cloud_logged_in":true,"cloud_session_revision":"r1","config":{"enabled":true},"runtime":{"state":"running","active":true,"domains":10}}}"#,
+            ),
+            ("503 Service Unavailable", "{}"),
+        ]);
+        let snap = LocalApiClient::new(&addr).probe_acceleration_status();
+        assert!(snap.available);
+        assert!(snap.can_restart);
+        assert_eq!(snap.action, "关闭加速");
+
+        // 3. 本机未开启，云端 /devices 503：首次开启仍需云端权限门控。
+        let (addr, _) = spawn_test_server_seq(vec![
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"cloud_logged_in":true,"cloud_session_revision":"r1","config":{"enabled":false},"runtime":{"state":"stopped","active":false}}}"#,
+            ),
+            ("503 Service Unavailable", "{}"),
+        ]);
+        let snap = LocalApiClient::new(&addr).probe_acceleration_status();
+        assert!(!snap.available);
+        assert!(!snap.can_restart);
+        assert_eq!(snap.action, ACCEL_UNAVAILABLE);
+    }
+
+    #[test]
+    fn toggle_and_restart_work_offline_when_already_enabled() {
+        let (addr, captured) = spawn_test_server_seq(vec![
+            (
+                "200 OK",
+                r#"{"success":true,"data":{"cloud_logged_in":false,"config":{"enabled":true,"dns_sources":["default"],"custom_dns":[],"custom_domains":[]},"runtime":{"state":"failed","active":false,"domains":0}}}"#,
+            ),
+            ("200 OK", r#"{"success":true}"#),
+        ]);
+        let client = LocalApiClient::new(&addr);
+        let enabled = client.toggle_acceleration().expect("offline restart ok");
+        assert!(enabled);
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[0].request_line, "GET /api/v1/acceleration/status HTTP/1.1");
+        assert_eq!(reqs[1].request_line, "POST /api/v1/acceleration/restart HTTP/1.1");
     }
 
     #[test]
