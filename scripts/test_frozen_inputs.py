@@ -127,10 +127,16 @@ class FrozenInputsTest(unittest.TestCase):
         verify = runpy.run_path(str(ROOT / "scripts/verify-platform-pins.py"))["verify_mobile_components"]
         for platform in ("ios", "android"):
             components = LOCK[platform]["components"]
-            verify(platform, {"components": components})
+            inputs = {"components": components}
+            if platform == "android" and LOCK.get("release_targets") != ["darwin", "ios"]:
+                inputs.update(xfer=LOCK["xfer"]["commit"], build=LOCK["android"]["build"])
+                for bad in ({"xfer": "0" * 40}, {"build": 10805}):
+                    with self.assertRaises(SystemExit):
+                        verify(platform, {**inputs, **bad})
+            verify(platform, inputs)
             for key in ("agent", "utc", "gnb", "gnb_protocol"):
                 with self.subTest(platform=platform, key=key), self.assertRaises(SystemExit):
-                    verify(platform, {"components": {**components, key: "0.0.0"}})
+                    verify(platform, {**inputs, "components": {**components, key: "0.0.0"}})
             with self.assertRaises(SystemExit):
                 verify(platform, {})
 

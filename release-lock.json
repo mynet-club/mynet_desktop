@@ -88,7 +88,7 @@
     "platform": "android",
     "app_tag": "v1.7.0-beta-rc.4",
     "app_version": "1.7.0-beta-rc.4",
-    "build": 10779,
+    "build": 10806,
     "components": {
       "agent": "0.5.0-rc.35",
       "gnb": "1.7.0-beta-rc.4",
@@ -96,7 +96,7 @@
       "utc": "1.3.0-rc.20",
       "gnb_revision": "c92422874fac6d0087640e836042dbce90ed516d"
     },
-    "commit": "6ee49443b137dac197b7acc94b5e9a4024ae1f0f"
+    "commit": "4fcc038a617d57ffccaccb99999f730f685492bd"
   },
   "updater": {
     "version": "1.1.10"
@@ -130,7 +130,7 @@
     "mynet_api": "8689fb7e83119f65d85711ee7e62d034daee7cdc",
     "mynet_ctl": "3c63a52fb466e9e3a7aefe88e7026186bcb1e27e",
     "mynet_openwrt": "5bda8e8d8a66d341f34d7f50d8f23f1cde79e789",
-    "mynet_android": "6ee49443b137dac197b7acc94b5e9a4024ae1f0f",
+    "mynet_android": "4fcc038a617d57ffccaccb99999f730f685492bd",
     "mynet_ios": "6838b7c0c5e3f2aeadd551c765836201770c5a19"
   }
 }

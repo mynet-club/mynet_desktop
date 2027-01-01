@@ -24,6 +24,11 @@ def frozen(name):
 
 
 def verify_mobile_components(system, inputs):
+    if system == "android" and not apple_scope():
+        require(inputs.get("xfer"), LOCK["xfer"]["commit"], "Android Xfer")
+        build = inputs.get("build")
+        if type(build) is not int or not 10805 < build <= 2100000000:
+            raise SystemExit("Android build must supersede private build 10805")
     expected = {"agent": LOCK["agent"]["version"], "utc": LOCK["utcd"]["version"],
                 "gnb": LOCK["gnb_channels"]["beta"]["version"], "gnb_protocol": "1.7.0"}
     if apple_scope():
