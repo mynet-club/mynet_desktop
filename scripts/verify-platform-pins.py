@@ -71,7 +71,7 @@ def verify(ws, utc_root):
     gnb, _, _ = resolve(ws, "beta", LOCK["gnb"]["version"], False)
     require(LOCK["gnb"]["ref"], beta["checkout"], "GNB checkout")
     require(gnb, (ws / beta["repo"]).resolve(), "GNB directory")
-    # Android, OpenWrt and the UTC fixture retain the pre-Apple baseline.
+    # Only the historical Apple release used separate Android and OpenWrt pins.
     shared = frozen("baseline.json") if apple_scope() else LOCK
     shared_gnb = shared["gnb_channels"]["beta"]
     for system in ("android", "ios"):
@@ -107,13 +107,20 @@ def verify(ws, utc_root):
                        "UTC_VERSION": LOCK["utcd"]["platform_versions"].get("openwrt", LOCK["utcd"]["version"]),
                        "LUCI_VERSION": LOCK["openwrt"]["luci_version"]}.items():
         require(ow.get(key), value, "OpenWrt " + key)
+    # Compatibility fixtures intentionally reference older peers. Verify their
+    # identities and require each current checkout to include that history.
+    fixtures = frozen("baseline.json")
     for file, pins in [
-        ("mynet_api/tests/fixtures/sibling_baselines.txt", {"mynet_ctl": LOCK["ctl"]["commit"]}),
+        ("mynet_api/tests/fixtures/sibling_baselines.txt", {"mynet_ctl": fixtures["ctl"]["commit"]}),
         ("mynet_utc/tests/fixtures/hub_v2/sibling_baselines.txt",
-         {"mynet_agent": shared["agent"]["commit"], "mynet_gnb": shared_gnb["checkout"]}),
+         {"mynet_agent": fixtures["agent"]["commit"], "mynet_gnb": fixtures["gnb"]["ref"]}),
     ]:
         require(dict(line.split() for line in (ws / file).read_text().splitlines() if line.strip()),
                 pins, file)
+        for name, revision in pins.items():
+            repo = ws / (beta["repo"] if name == "mynet_gnb" else name)
+            subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", revision, "HEAD"],
+                           check=True)
     tips = ws / "mynet_ctl/scripts/tips-kb/tips-kb.json"
     require(hashlib.sha256(tips.read_bytes()).hexdigest(), LOCK["tips_kb"]["sha256"], "tips")
     for target in ("darwin_arm64", "darwin_amd64", "windows_amd64"):

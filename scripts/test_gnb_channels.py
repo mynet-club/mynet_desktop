@@ -1,4 +1,4 @@
-"""Offline checks for the two supported Desktop GNB beta pins."""
+"""Offline checks for the supported Desktop GNB beta pins."""
 import json
 import os
 from pathlib import Path
@@ -16,7 +16,8 @@ class ChannelPinsTest(unittest.TestCase):
         self.assertEqual(gui["release_packages"], ["mynet-gui"])
         with tempfile.TemporaryDirectory() as workspace:
             root = Path(workspace)
-            for lock in (json.loads(LOCK.read_text()), gui):
+            previous = json.loads((LOCK.parent / "releases/darwin-rc25/release-lock.json").read_text())
+            for lock in (json.loads(LOCK.read_text()), gui, previous):
                 pins = lock["gnb_channels"]
                 pin = pins["beta"]
                 self.assertEqual(pin["checkout"], lock["gnb"]["ref"])

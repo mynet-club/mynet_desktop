@@ -167,6 +167,19 @@ def check_locked_package(manifest, lock):
     version, commit = versions[name]
     require(manifest["version"] == version and (commit is None or manifest["git_commit"] == commit),
             f"{name} version or source does not match release lock")
+    if gnb["version"] == "1.7.0-beta-rc.4":
+        # A protocol number alone cannot distinguish the pre-isolation drivers.
+        for product, interface in (("gnb", "gnb_proto"), ("mynet-agent", "localapi")):
+            required = {"friend_lan", "p2_proxy"} if product == "gnb" else {"friend_lan"}
+            if name == product:
+                features = manifest.get("provides", {}).get(interface, {}).get("features", [])
+                require(isinstance(features, list) and required.issubset(features),
+                        f"{name} lacks required capabilities")
+            if (name, product) in (("mynet-agent", "gnb"), ("mynet-gui", "mynet-agent")):
+                dep = manifest.get("requires", {}).get(product, {})
+                features = dep.get(interface, {}).get("features", [])
+                require(not dep.get("optional") and isinstance(features, list) and required.issubset(features),
+                        f"{name} lacks required dependency on {product}")
     if name in ("mynet-desktop", "mynet-tray") and lock[name[6:]].get("delivery") == "online_shell":
         expected = {"meta/shell-identity.json", "shell/binary"}
         optional = set()
@@ -704,6 +717,7 @@ def check_public_beta(lock, pub, indexes):
     approved_beta_gnb = (
         {'repo': 'mynet_gnb_main', 'version': '1.7.0-beta-rc.2', 'checkout': '79865671550522ca7d29cdda3c60c3098207924a', 'source': 'ad853e98f7b28eeff2dc7707d35869ce17aef383', 'scope': 'public-beta'},
         {'repo': 'mynet_gnb_main', 'version': '1.7.0-beta-rc.3', 'checkout': '657942cda18466daf0eb1a93af47d28cd2bc374a', 'source': '4626e8ae702ceaecd11e17d23dda8180eccdb877', 'scope': 'public-beta'},
+        {'repo': 'mynet_gnb_main', 'version': '1.7.0-beta-rc.4', 'checkout': '45b3607510540cc704ef288d38c0e8452133ccc0', 'source': 'c92422874fac6d0087640e836042dbce90ed516d', 'scope': 'public-beta'},
     )
     require(lock and lock.get("gnb_channels", {}).get("beta") in approved_beta_gnb,
             "Public beta requires the approved GNB checkout and source")

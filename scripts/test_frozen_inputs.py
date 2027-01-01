@@ -24,6 +24,21 @@ class FrozenInputsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(dict(row, files={"meta/shell-identity.json": "a"*64}), lock)
 
+    def test_online_and_native_share_current_inputs(self):
+        online = json.loads((ROOT / "releases/online-rc35/release-lock.json").read_text())
+        installed = json.loads((ROOT / "releases/darwin-rc32.2/installed-components.json").read_text())["components"]
+        newer = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["semver_gte"]
+        for key in ("desktop", "tray"):
+            self.assertEqual(online[key]["delivery"], "online_shell")
+            self.assertEqual(online[key]["version"], LOCK[key]["version"] + "+online.1")
+            self.assertEqual(online[key]["commit"], LOCK[key]["commit"])
+            online[key] = LOCK[key]
+        self.assertEqual(online, LOCK)
+        for key, package in (("agent", "mynet-agent"), ("desktop", "mynet-desktop"),
+                             ("gui", "mynet-gui"), ("gnb", "gnb"),
+                             ("updater", "mynet-updater"), ("utcd", "utc-client")):
+            self.assertFalse(newer(installed[package]["version"], LOCK[key]["version"]), key)
+
     def test_public_beta_gate(self):
         import base64
         import copy
@@ -51,24 +66,34 @@ class FrozenInputsTest(unittest.TestCase):
         for key in ("desktop", "tray"):
             self.assertEqual(LOCK[key]["version"], LOCK["agent"]["version"])
         gui = package("mynet-gui", LOCK["gui"]["version"], LOCK["gui"]["commit"], "any")
+        gui["requires"] = {"mynet-agent": {"localapi": {"features": ["friend_lan"]}}}
         gui["target"].update(arch="all", platform_independent=True)
         validate(gui, LOCK)
+        with self.assertRaises(ValueError):
+            validate(dict(gui, requires={}), LOCK)
         with self.assertRaises(ValueError):
             validate(dict(gui, version=LOCK["agent"]["version"]), LOCK)
         desktop = package("mynet-agent", LOCK["agent"]["version"], agent)
         desktop.update(sources={"mynet_xfer": LOCK["xfer"]["commit"], "mynet_gui": LOCK["gui"]["commit"]},
-                       provides={"xfer": {"version": LOCK["xfer"]["version"]}})
+                       provides={"xfer": {"version": LOCK["xfer"]["version"]}, "localapi": {"features": ["friend_lan"]}},
+                       requires={"gnb": {"gnb_proto": {"features": ["friend_lan", "p2_proxy"]}}})
         validate(desktop, LOCK)
         with self.assertRaises(ValueError):
             validate(dict(desktop, provides={}), LOCK)
-        validate(package("mynet-agent", LOCK["openwrt"]["agent_version"], agent, "openwrt"), LOCK)
+        with self.assertRaises(ValueError):
+            validate(dict(desktop, requires={}), LOCK)
+        validate(dict(desktop, version=LOCK["openwrt"]["agent_version"], target={"os":"openwrt"}), LOCK)
         validate(package("mynet-updater", LOCK["updater"]["version"], agent), LOCK)
         with self.assertRaises(ValueError):
             validate(package("mynet-updater", LOCK["agent"]["version"], agent), LOCK)
         gnb = LOCK["gnb_channels"]["beta"]
-        validate(package("gnb", gnb["version"], gnb["source"]), LOCK)
+        driver = package("gnb", gnb["version"], gnb["source"])
         with self.assertRaises(ValueError):
-            validate(package("gnb", gnb["version"], gnb["checkout"]), LOCK)
+            validate(driver, LOCK)
+        driver["provides"] = {"gnb_proto": {"features": ["p2_proxy", "friend_lan"]}}
+        validate(driver, LOCK)
+        with self.assertRaises(ValueError):
+            validate(dict(driver, git_commit=gnb["checkout"]), LOCK)
 
     def test_manifest_uses_component_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -88,9 +113,9 @@ class FrozenInputsTest(unittest.TestCase):
             self.assertEqual(doc["native_targets"]["luci-app-mynet"]["revision"], LOCK["openwrt"]["pkg_release"])
 
     def test_independent_utc_versions(self):
-        self.assertEqual(utc_version("darwin"), "1.3.0-rc.18")
+        self.assertEqual(utc_version("darwin"), "1.3.0-rc.20")
         for os_name in ("linux", "windows", "openwrt"):
-            self.assertEqual(utc_version(os_name), "1.3.0-rc.18")
+            self.assertEqual(utc_version(os_name), "1.3.0-rc.20")
         with self.assertRaises(SystemExit):
             utc_version("darwin", "1.3.0-rc.17")
         with self.assertRaises(SystemExit):
@@ -154,7 +179,7 @@ class FrozenInputsTest(unittest.TestCase):
         self.assertEqual(LOCK["gnb"]["ref"], pin["checkout"])
         self.assertEqual(LOCK["gnb"]["version"], pin["version"])
         self.assertNotEqual(pin["checkout"], pin["source"])
-        self.assertEqual(pin["version"], "1.7.0-beta-rc.2")
+        self.assertEqual(pin["version"], "1.7.0-beta-rc.4")
 
     def test_development_rejects_an_older_checkout(self):
         verify = runpy.run_path(str(ROOT / "scripts/verify-platform-pins.py"))["verify_development"]
