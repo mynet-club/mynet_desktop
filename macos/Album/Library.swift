@@ -244,6 +244,10 @@ struct LibraryView: View {
 }
 @main struct Main {
   @MainActor static func main() async {
+    if CommandLine.arguments.contains("--version") {
+      print("MyNet Album\nbuild: 32c8cca8")
+      return
+    }
     if CommandLine.arguments.contains("--check") {
       do {
         let config = try ArchiveConfig.read()

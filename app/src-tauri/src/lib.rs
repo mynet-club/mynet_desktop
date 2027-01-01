@@ -1,3 +1,6 @@
+/// Coordinated release identity, independent of the shell package version.
+pub const RELEASE_BUILD: &str = "32c8cca8";
+
 pub mod assistant_auth;
 pub mod clipboard;
 pub mod daemon;
@@ -178,6 +181,23 @@ pub fn run() {
             confirm_and_execute_assistant_operation
         ])
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::{AboutMetadata, Menu, MenuItemKind, PredefinedMenuItem};
+                let menu = Menu::default(app.handle())?;
+                // Tauri's default macOS application submenu begins with About.
+                if let Some(MenuItemKind::Submenu(application)) = menu.items()?.first() {
+                    let metadata = AboutMetadata {
+                        name: Some("MyNet Desktop".into()),
+                        version: Some(format!("{} · {}", env!("CARGO_PKG_VERSION"), RELEASE_BUILD)),
+                        ..Default::default()
+                    };
+                    let about = PredefinedMenuItem::about(app, None, Some(metadata))?;
+                    application.remove_at(0)?;
+                    application.prepend(&about)?;
+                }
+                app.set_menu(menu)?;
+            }
             let nav_handle = app.handle().clone();
             let nav_api_base = setup_api.base().to_string();
 

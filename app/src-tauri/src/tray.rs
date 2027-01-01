@@ -332,6 +332,9 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
     let inbox = MenuItem::with_id(
         app, "assistant-inbox", crate::upgrade_inbox::ENABLE, true, None::<&str>,
     )?;
+    let about = MenuItem::with_id(
+        app, "release-build", format!("MyNet · {}", crate::RELEASE_BUILD), false, None::<&str>,
+    )?;
     let check_update = MenuItem::with_id(app, ID_CHECK_UPDATE, "检查更新", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, ID_RELOAD, "重新加载页面", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, ID_QUIT, "退出应用", true, None::<&str>)?;
@@ -362,6 +365,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>, api: Arc<LocalApiClient>) -> tauri::
             &sep3,
             &autostart,
             &inbox,
+            &about,
             &check_update,
             &reload,
             &sep4,
