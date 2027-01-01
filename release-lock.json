@@ -1,25 +1,25 @@
 {
   "schema": 2,
-  "product_version": "v1.0.0-beta.1",
+  "product_version": "v1.0.0-beta.2",
   "agent": {
-    "commit": "7999049dab56b372201e8aadb5147aaa78afb269",
-    "version": "1.0.0-beta.1"
+    "commit": "da37c28fa9684baf3bb4e8c594b3dc2ff841e20a",
+    "version": "1.0.0-beta.2"
   },
   "gui": {
     "commit": "7cc61258cf91e425e4ed8355c8f389eab43ba00a",
     "version": "2.2.0-rc.36"
   },
   "gnb": {
-    "version": "1.7.0-beta-rc.4",
-    "ref": "45b3607510540cc704ef288d38c0e8452133ccc0",
-    "commit": "45b3607"
+    "version": "1.7.0-beta-rc.5",
+    "ref": "f52186e2110581038d11ade38cc573f45bce9bf0",
+    "commit": "f52186e"
   },
   "gnb_channels": {
     "beta": {
       "repo": "mynet_gnb_main",
-      "version": "1.7.0-beta-rc.4",
-      "checkout": "45b3607510540cc704ef288d38c0e8452133ccc0",
-      "source": "c92422874fac6d0087640e836042dbce90ed516d",
+      "version": "1.7.0-beta-rc.5",
+      "checkout": "f52186e2110581038d11ade38cc573f45bce9bf0",
+      "source": "1dd0a257834eb6c027b931f35a4feaf855147553",
       "scope": "public-beta"
     }
   },
@@ -61,8 +61,8 @@
     "delivery": "native_installer"
   },
   "api": {
-    "commit": "8689fb7e83119f65d85711ee7e62d034daee7cdc",
-    "release_candidate": "1.0.0-beta.1",
+    "commit": "5ee1624cee8b3fae391251942afc8e08ebcb7107",
+    "release_candidate": "0.1.0-rc.12",
     "delivery": "server"
   },
   "ctl": {
@@ -127,9 +127,9 @@
     "openwrt"
   ],
   "development_sources": {
-    "mynet_gnb_main": "45b3607510540cc704ef288d38c0e8452133ccc0",
+    "mynet_gnb_main": "f52186e2110581038d11ade38cc573f45bce9bf0",
     "mynet_utc": "d9c454ab37c0051ca9d4a3ece0d0616e43d466c0",
-    "mynet_api": "8689fb7e83119f65d85711ee7e62d034daee7cdc",
+    "mynet_api": "5ee1624cee8b3fae391251942afc8e08ebcb7107",
     "mynet_ctl": "3c63a52fb466e9e3a7aefe88e7026186bcb1e27e",
     "mynet_openwrt": "1f9189a01268ba8f4b9edfb4e3f2c8277e81f919",
     "mynet_android": "e7539635883ea91805e51acd63fc1de1e066f5ec",
