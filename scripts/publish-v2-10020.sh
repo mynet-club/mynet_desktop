@@ -36,10 +36,10 @@ case "$dir" in /opt/mynet-club/.publish-v2.????????) ;; *) exit 1 ;; esac
 tmp=$(mktemp -d)
 cleanup() {
   rm -rf "$tmp"
-  ssh -n "$host" "rm -f '$dir/gui-regressions.json' '$dir'/gui-tested-*.json '$dir/package-release-v2.py' '$dir/release-lock.json'; rmdir '$dir'" || :
+  ssh -n "$host" "rm -f '$dir/platform-matrix.json' '$dir/gui-regressions.json' '$dir'/gui-tested-*.json '$dir/package-release-v2.py' '$dir/release-lock.json'; rmdir '$dir'" || :
 }
 trap cleanup EXIT
-rsync -az "$(dirname "$0")/package-release-v2.py" "$lock" "$host:$dir/"
+rsync -az "$(dirname "$0")/package-release-v2.py" "$(dirname "$0")/platform-matrix.json" "$lock" "$host:$dir/"
 if [ "$action" = publish ] && ssh -n "$host" "test -d '$stage/packages/mynet-gui'"; then
   scripts=$(dirname "$0")
   rsync -az "$host:$stage/packages/mynet-gui/" "$tmp/packages/"

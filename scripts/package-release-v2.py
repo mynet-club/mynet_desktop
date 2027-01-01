@@ -355,10 +355,18 @@ def target_matches_bundle(cand_target, bundle_target):
     return cand_abi == "" or cand_abi == bundle_abi
 
 
+def check_bundle_edition(edition, target):
+    matrix = json.loads(Path(__file__).with_name("platform-matrix.json").read_text())
+    require(any(cell["os"] == target["os"] and cell["arch"] == target["arch"]
+                and edition in cell["editions"] for cell in matrix["targets"]),
+            f"Unsupported installer edition {edition} for {target}")
+
+
 def stage_single_bundle(plan, bundle, output, spec_dir, packages, key_id, sign, multi=False):
     edition, version, target = (bundle[k] for k in ("edition", "release_version", "target"))
     require(edition in ("mynet", "mynet-lite", "mynet-cli")
             and re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", version), "Invalid edition or release version")
+    check_bundle_edition(edition, target)
     os_name, arch = target["os"], target["arch"]
     default = {"mynet-updater", "mynet-agent", "gnb", "utc-client"}
     if edition != "mynet-cli":
@@ -706,6 +714,7 @@ def stage_entries(stage, verify, lock=None):
     seen_installers = set()
     for bpath in bundle_paths:
         bundle = read_signed(bpath, BUNDLE, verify)
+        check_bundle_edition(bundle["edition"], bundle["target"])
         if lock is not None:
             expected = (lock["openwrt"]["agent_version"] if bundle["target"]["os"] == "openwrt"
                         else lock["product_version"].removeprefix("v"))

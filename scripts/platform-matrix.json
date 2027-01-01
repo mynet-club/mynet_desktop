@@ -99,7 +99,7 @@
       "os": "darwin",
       "arch": "amd64",
       "libc": "darwin",
-      "editions": ["mynet", "mynet-lite", "mynet-cli"],
+      "editions": ["mynet", "mynet-lite"],
       "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
       "toolchain": {
         "go": "go",
@@ -112,7 +112,7 @@
       "os": "darwin",
       "arch": "arm64",
       "libc": "darwin",
-      "editions": ["mynet", "mynet-lite", "mynet-cli"],
+      "editions": ["mynet", "mynet-lite"],
       "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
       "toolchain": {
         "go": "go",
@@ -125,7 +125,7 @@
       "os": "windows",
       "arch": "amd64",
       "libc": "msvc",
-      "editions": ["mynet", "mynet-lite", "mynet-cli"],
+      "editions": ["mynet", "mynet-lite"],
       "packages": ["mynet-agent", "mynet-updater", "gnb", "utc-client", "mynet-gui"],
       "toolchain": {
         "go": "go",

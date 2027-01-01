@@ -41,7 +41,7 @@ else
   for repo in agent gui xfer; do
     python3 -B "$here/frozen_inputs.py" "$repo" "$work/mynet_$repo"
   done
-  cp "$here"/{package-release-v2.py,sign-apple.py,sign-release.sh,build-small-beta.sh} "$work/"
+  cp "$here"/{package-release-v2.py,platform-matrix.json,sign-apple.py,sign-release.sh,build-small-beta.sh} "$work/"
   # shellcheck disable=SC2029
   remote=$(ssh "$host" "mktemp -d '$base/small-$version.XXXXXXXX'")
   [[ $remote == "$base/small-$version."???????? ]] || exit 1

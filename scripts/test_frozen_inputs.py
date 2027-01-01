@@ -113,6 +113,17 @@ class FrozenInputsTest(unittest.TestCase):
             self.assertEqual(doc["components"]["utc"]["platforms"]["windows_amd64"]["version"], utc_version("windows"))
             self.assertEqual(doc["native_targets"]["luci-app-mynet"]["revision"], LOCK["openwrt"]["pkg_release"])
 
+    def test_ctl_installer_editions(self):
+        check = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_bundle_edition"]
+        for os_name in ("windows", "darwin"):
+            target = dict(os=os_name, arch="amd64")
+            for edition in ("mynet", "mynet-lite"):
+                check(edition, target)
+            with self.assertRaises(ValueError):
+                check("mynet-cli", target)
+        for os_name in ("linux", "openwrt"):
+            check("mynet-cli", dict(os=os_name, arch="arm64"))
+
     def test_installed_version_floor(self):
         check = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_upgrade_floor"]
         windows = dict(os="windows", arch="amd64", libc="msvc")
