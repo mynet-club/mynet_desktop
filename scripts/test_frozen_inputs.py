@@ -25,7 +25,7 @@ class FrozenInputsTest(unittest.TestCase):
                 validate(dict(row, files={"meta/shell-identity.json": "a"*64}), lock)
 
     def test_online_and_native_share_current_inputs(self):
-        online = json.loads((ROOT / "releases/online-rc36/release-lock.json").read_text())
+        online = json.loads((ROOT / "releases/online-beta1/release-lock.json").read_text())
         installed = json.loads((ROOT / "releases/darwin-rc32.2/installed-components.json").read_text())["components"]
         newer = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["semver_gte"]
         for key in ("desktop", "tray"):
@@ -163,7 +163,7 @@ class FrozenInputsTest(unittest.TestCase):
             inputs = {"components": components}
             if platform == "android" and LOCK.get("release_targets") != ["darwin", "ios"]:
                 inputs.update(xfer=LOCK["xfer"]["commit"], build=LOCK["android"]["build"])
-                for bad in ({"xfer": "0" * 40}, {"build": 10806}):
+                for bad in ({"xfer": "0" * 40}, {"build": 10807}):
                     with self.assertRaises(SystemExit):
                         verify(platform, {**inputs, **bad})
             verify(platform, inputs)

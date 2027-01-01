@@ -110,7 +110,7 @@ workspace = Path(os.environ["WORKSPACE_ROOT"])
 pkg_release = os.environ["PKG_RELEASE"]
 plan_only = os.environ["PLAN_ONLY"] == "1"
 # The caller supplies the desktop train. OpenWrt bundles follow their Agent
-# line (0.5.1), already ahead of the desktop product line (0.5.0).
+# version, which can differ in historical release locks.
 train = version
 if train == LOCK["product_version"].removeprefix("v"):
     version = LOCK["openwrt"]["agent_version"]

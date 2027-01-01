@@ -28,8 +28,8 @@ def verify_mobile_components(system, inputs):
     if system == "android" and not apple_scope():
         require(inputs.get("xfer"), LOCK["xfer"]["commit"], "Android Xfer")
         build = inputs.get("build")
-        if type(build) is not int or not 10806 < build <= 2100000000:
-            raise SystemExit("Android build must supersede private build 10806")
+        if type(build) is not int or not 10807 < build <= 2100000000:
+            raise SystemExit("Android build must supersede candidate build 10807")
     expected = {"agent": LOCK["agent"]["version"], "utc": LOCK["utcd"]["version"],
                 "gnb": LOCK["gnb_channels"]["beta"]["version"], "gnb_protocol": "1.7.0"}
     if apple_scope():
@@ -86,6 +86,9 @@ def verify(ws, utc_root):
         repo = ws / ("mynet_" + system)
         inputs = json.loads((repo / "release-inputs.json").read_text())
         app = LOCK[system]
+        if "display_name" in LOCK:
+            require(inputs.get("display_name"), LOCK["display_name"], system + " title")
+            require("v" + inputs["version"], LOCK["product_version"], system + " product")
         verify_mobile_components(system, inputs)
         require(inputs.get("gnb_checkout"), pin["checkout"], system + " GNB approval")
         require(inputs.get("gnb_scope"), "public-beta", system + " GNB scope")
@@ -94,8 +97,8 @@ def verify(ws, utc_root):
                 else inputs["version"], system + " version")
         require(inputs["build"], app["build"], system + " build")
         if system == "ios" and not apple_scope():
-            if type(app["build"]) is not int or app["build"] <= 31:
-                raise SystemExit("iOS must supersede the previous candidate build 31")
+            if type(app["build"]) is not int or app["build"] <= 32:
+                raise SystemExit("iOS must supersede the previous candidate build 32")
             for target in ("App", "PacketTunnel"):
                 info = plistlib.loads((repo / "gnb_ios" / target / "Info.plist").read_bytes())
                 require(info["CFBundleShortVersionString"], app["app_version"], target + " version")

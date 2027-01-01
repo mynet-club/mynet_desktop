@@ -1,0 +1,139 @@
+{
+  "schema": 2,
+  "product_version": "v1.0.0-beta.1",
+  "agent": {
+    "commit": "3d5562a0b82226f5478ac7072fdcd0215ae3c4aa",
+    "version": "1.0.0-beta.1"
+  },
+  "gui": {
+    "commit": "b4a8cbd868603d215b85913a3b707c55170597af",
+    "version": "2.2.0-rc.36"
+  },
+  "gnb": {
+    "version": "1.7.0-beta-rc.4",
+    "ref": "45b3607510540cc704ef288d38c0e8452133ccc0",
+    "commit": "45b3607"
+  },
+  "gnb_channels": {
+    "beta": {
+      "repo": "mynet_gnb_main",
+      "version": "1.7.0-beta-rc.4",
+      "checkout": "45b3607510540cc704ef288d38c0e8452133ccc0",
+      "source": "c92422874fac6d0087640e836042dbce90ed516d",
+      "scope": "public-beta"
+    }
+  },
+  "utcd": {
+    "commit": "d9c454ab37c0051ca9d4a3ece0d0616e43d466c0",
+    "version": "1.3.0-rc.20",
+    "platform_versions": {
+      "windows": "1.3.0-rc.21"
+    },
+    "artifact_set": "desktop-rc35",
+    "sha256": {
+      "darwin_amd64": "6664b3aa956f28606da32bc518b00ebb7412696c00ef14f6a4a39acbf6833383",
+      "darwin_arm64": "75987e964e1427144af2d818d73b6e5599add8c04e89f81f8a2d04445098211f",
+      "windows_amd64": "e76ecd79909436f1ff280228dac7d0d15af9bd63e77d6dee12d5ab9b0fea8f24"
+    },
+    "edge_sha256": {
+      "darwin_amd64": "459286fd60fe6b4021dbc0ef898b5c53c6d67ba6a73b0c144604396240ac3f05",
+      "darwin_arm64": "640501804c9aac736ad7b8dededaca21943c7831407ab8e7c4ff6e79f386ecef",
+      "windows_amd64": "ad03bdc4db09fe0ea6ce8146a0a54435ffefdc8ea4cf9d0a287f4fa7048eb355"
+    }
+  },
+  "tips_kb": {
+    "version": "v20261231.1",
+    "sha256": "2ef6f01b566398fc708b5d104ae24e49f5ff8d76ce62b8e350a8cacce6dc23ad",
+    "source_path": "/d/kb/tips-kb.json"
+  },
+  "legacy_gnb": {
+    "version": "1.6.9",
+    "ref": "9dd71bccaceb539b1ea863cdfc3fdc99bdcd8b0c",
+    "commit": "9dd71bc"
+  },
+  "openwrt": {
+    "commit": "91522135b49e3d6cc580c47db2e956cf04ea7b63",
+    "luci_version": "2.2.5",
+    "pkg_release": 270101037,
+    "agent_version": "1.0.0-beta.1",
+    "gnb_checkout": "45b3607510540cc704ef288d38c0e8452133ccc0",
+    "gnb_source": "c92422874fac6d0087640e836042dbce90ed516d",
+    "delivery": "native_installer"
+  },
+  "api": {
+    "commit": "8689fb7e83119f65d85711ee7e62d034daee7cdc",
+    "release_candidate": "1.0.0-beta.1",
+    "delivery": "server"
+  },
+  "ctl": {
+    "commit": "3c63a52fb466e9e3a7aefe88e7026186bcb1e27e",
+    "release_candidate": "1.0.0-beta.1",
+    "delivery": "server"
+  },
+  "ios": {
+    "product": "mynet",
+    "platform": "ios",
+    "app_tag": "v1.0.0-beta.1",
+    "app_version": "1.0.0",
+    "build": 33,
+    "components": {
+      "agent": "1.0.0-beta.1",
+      "gnb": "1.7.0-beta-rc.4",
+      "gnb_protocol": "1.7.0",
+      "utc": "1.3.0-rc.20",
+      "gnb_revision": "c92422874fac6d0087640e836042dbce90ed516d"
+    },
+    "commit": "c27e094099d715e2b1a35d225689574adfbdf7f8"
+  },
+  "android": {
+    "product": "mynet",
+    "platform": "android",
+    "app_tag": "v1.0.0-beta.1",
+    "app_version": "1.0.0-beta.1",
+    "build": 10808,
+    "components": {
+      "agent": "1.0.0-beta.1",
+      "gnb": "1.7.0-beta-rc.4",
+      "gnb_protocol": "1.7.0",
+      "utc": "1.3.0-rc.20",
+      "gnb_revision": "c92422874fac6d0087640e836042dbce90ed516d"
+    },
+    "commit": "d0fb2bb8a2a19fb0c98b3f781bd5b9f620209ab5"
+  },
+  "updater": {
+    "version": "1.1.11"
+  },
+  "xfer": {
+    "commit": "18d18144844fa859024701b65fe9cc1597aebb65",
+    "version": "0.2.0",
+    "delivery": "static_in_agent"
+  },
+  "desktop": {
+    "version": "1.0.0-beta.1+online.1",
+    "delivery": "online_shell",
+    "commit": "e1f118a38abc2e6cd4a017f9e56c7246e6b61e12"
+  },
+  "tray": {
+    "version": "1.0.0-beta.1+online.1",
+    "delivery": "online_shell",
+    "commit": "3d5562a0b82226f5478ac7072fdcd0215ae3c4aa"
+  },
+  "release_targets": [
+    "darwin",
+    "linux",
+    "windows",
+    "ios",
+    "android",
+    "openwrt"
+  ],
+  "development_sources": {
+    "mynet_gnb_main": "45b3607510540cc704ef288d38c0e8452133ccc0",
+    "mynet_utc": "d9c454ab37c0051ca9d4a3ece0d0616e43d466c0",
+    "mynet_api": "8689fb7e83119f65d85711ee7e62d034daee7cdc",
+    "mynet_ctl": "3c63a52fb466e9e3a7aefe88e7026186bcb1e27e",
+    "mynet_openwrt": "91522135b49e3d6cc580c47db2e956cf04ea7b63",
+    "mynet_android": "d0fb2bb8a2a19fb0c98b3f781bd5b9f620209ab5",
+    "mynet_ios": "c27e094099d715e2b1a35d225689574adfbdf7f8"
+  },
+  "display_name": "MyNet 1.0 Beta"
+}
