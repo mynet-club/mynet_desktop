@@ -155,8 +155,30 @@ class FrozenInputsTest(unittest.TestCase):
         self.assertEqual(LOCK["gnb"]["version"], pin["version"])
         self.assertNotEqual(pin["checkout"], pin["source"])
         self.assertEqual(pin["version"], "1.7.0-beta-rc.2")
-        app = json.loads((ROOT / "app/src-tauri/tauri.conf.json").read_text())
-        self.assertEqual("v" + app["version"], LOCK["product_version"])
+
+    def test_development_rejects_an_older_checkout(self):
+        verify = runpy.run_path(str(ROOT / "scripts/verify-platform-pins.py"))["verify_development"]
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            repo = ws / "mynet_gnb_main"
+            def git(*args):
+                return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+            repo.mkdir()
+            git("init", "-q")
+            for message in ("old", "new"):
+                git("-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                    "commit", "--allow-empty", "-qm", message)
+            required = git("rev-parse", "HEAD")
+            git("checkout", "-q", "--detach", "HEAD^")
+            with unittest.mock.patch.dict(LOCK, {"development_sources": {"mynet_gnb_main": required}}):
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    verify(ws)
+                self.assertEqual(error.exception.returncode, 1)
+
+    def test_native_version_matches_tauri_and_cargo(self):
+        subprocess.run(["sh", str(ROOT / "scripts/verify-release-versions.sh"),
+                        "--version", LOCK["product_version"], "--repo-root", str(ROOT),
+                        "--lock", str(ROOT / "release-lock.json")], check=True)
 
 
 if __name__ == "__main__":
