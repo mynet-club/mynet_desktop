@@ -109,12 +109,12 @@
     "delivery": "static_in_agent"
   },
   "desktop": {
-    "version": "1.0.0-beta.1+online.1",
+    "version": "1.0.0-beta.1.1",
     "delivery": "online_shell",
     "commit": "92348f3ce5b8e6e2c052c52c6b1b193fdb0cefb3"
   },
   "tray": {
-    "version": "1.0.0-beta.1+online.1",
+    "version": "1.0.0-beta.1.1",
     "delivery": "online_shell",
     "commit": "7999049dab56b372201e8aadb5147aaa78afb269"
   },

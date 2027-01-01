@@ -3,7 +3,7 @@
 #
 # 子命令：
 #   sh scripts/sign-release.sh darwin-bin <dir_or_file>   使用 rcodesign + devid.{pem,key} 签 macOS Mach-O
-#   sh scripts/sign-release.sh darwin-pkg <pkg_path>      若存在 devid-installer.{pem,key} 则签 .pkg（并按 APPLE_NOTARIZE=1 公证）
+#   sh scripts/sign-release.sh darwin-pkg <pkg_path>      必须使用 Developer ID Installer 签 .pkg（并按 APPLE_NOTARIZE=1 公证）
 #   sh scripts/sign-release.sh ed25519    <dist_dir> <agent_dir>  使用 mynet release-sign 为 dist 产物生成 signatures.txt
 #   sh scripts/sign-release.sh tauri-sign <artifact_path>         使用 cargo-tauri signer 为 Desktop 更新包生成 .sig
 set -eu
@@ -58,18 +58,19 @@ cmd_darwin_bin() {
 
 cmd_darwin_pkg() {
   _pkg=$1
-  [ -f "$_pkg" ] || return 0
-  [ -n "$RCODESIGN_BIN" ] || return 0
+  [ -s "$_pkg" ] || { echo "缺少有效的 .pkg" >&2; return 1; }
+  [ -n "$RCODESIGN_BIN" ] || { echo "缺少 rcodesign，禁止分发未签名 .pkg" >&2; return 1; }
   if [ ! -f "$APPLE_SIGN_DIR/devid-installer.pem" ] || [ ! -f "$APPLE_SIGN_DIR/devid-installer.key" ]; then
-    echo "  ℹ 未检测到 devid-installer.{pem,key}，跳过 .pkg 外壳签名（小范围发布不阻塞）"
-    return 0
+    echo "缺少 Developer ID Installer 签名材料，停止 .pkg 签名" >&2
+    return 1
   fi
   echo "▸ rcodesign 签名 .pkg：$(basename "$_pkg")"
   sign_apple \
     --pem-file "$APPLE_SIGN_DIR/devid-installer.pem" \
     --pem-file "$APPLE_SIGN_DIR/devid-installer.key" "$_pkg"
 
-  if [ "$APPLE_NOTARIZE" = "1" ] && [ -f "$APPLE_SIGN_DIR/asc-key.json" ]; then
+  if [ "$APPLE_NOTARIZE" = "1" ]; then
+    [ -f "$APPLE_SIGN_DIR/asc-key.json" ] || { echo "缺少公证配置" >&2; return 1; }
     echo "▸ 提交 Apple 公证并装订票据：$(basename "$_pkg")"
     "$RCODESIGN_BIN" notary-submit \
       --api-key-path "$APPLE_SIGN_DIR/asc-key.json" \

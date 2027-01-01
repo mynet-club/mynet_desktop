@@ -261,6 +261,24 @@ def main():
             (d / "candidate.json").write_bytes(release.json_bytes(cand))
             return subdir, build_id
 
+        # Reproduce beta.1 native -> +online.1 with a signed previous index.
+        previous = {}
+        for seq, ver in [(18, "1.0.0-beta.1"), (19, "1.0.0-beta.1+online.1"),
+                         (19, "1.0.0-beta.1.1")]:
+            sub, _ = pkg_for("shell-" + ver.replace("+", "-"), "mynet-desktop", mac_target, ver=ver)
+            spec, out = base / (sub + ".json"), base / (sub + "-stage")
+            spec.write_bytes(release.json_bytes(dict(packages=[sub], sequence=seq,
+                previous_indexes=previous, channel="beta", issued_at="2027-01-01T00:00:00Z",
+                expires_at="2027-01-08T00:00:00Z")))
+            result = subprocess.run([sys.executable, SCRIPT, "build", "--spec", spec,
+                                     "--out", out, "--key", key], capture_output=True)
+            if "+" in ver:
+                assert result.returncode and b"must exceed" in result.stderr + result.stdout and not out.exists(), result
+                continue
+            assert result.returncode == 0, result
+            previous = {"mynet-desktop": str(out / "indexes/mynet-desktop.json")}
+            subprocess.run([sys.executable, SCRIPT, "verify-stage", "--stage", out, "--pub", public], check=True)
+
         m_pkgs = []
         m_ids = {}
         for sub, prod, tgt in [

@@ -41,7 +41,7 @@ def inventory(repo, files):
     online = candidates[0]
     overlay = json.loads(online.read_bytes())
     for key in ("desktop", "tray"):
-        expected = dict(lock[key], delivery="online_shell", version=lock[key]["version"] + "+online.1")
+        expected = dict(lock[key], delivery="online_shell", version=lock[key]["version"] + ".1")
         if overlay.get(key) != expected:
             raise SystemExit("Unexpected online shell: " + key)
         overlay[key] = lock[key]

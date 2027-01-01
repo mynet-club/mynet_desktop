@@ -37,10 +37,25 @@ case "$dir" in /opt/mynet-club/.publish-v2.????????) ;; *) exit 1 ;; esac
 tmp=$(mktemp -d)
 cleanup() {
   rm -rf "$tmp"
-  ssh -n "$host" "rm -f '$dir/platform-matrix.json' '$dir/gui-regressions.json' '$dir'/gui-tested-*.json '$dir/package-release-v2.py' '$dir/release-lock.json'; rmdir '$dir'" || :
+  ssh -n "$host" "rm -f '$dir/platform-matrix.json' '$dir/gui-regressions.json' '$dir'/gui-tested-*.json '$dir'/installer-tested-*.sha256 '$dir/package-release-v2.py' '$dir/release-lock.json'; rmdir '$dir'" || :
 }
 trap cleanup EXIT
 rsync -az "$(dirname "$0")/package-release-v2.py" "$(dirname "$0")/platform-matrix.json" "$lock" "$host:$dir/"
+if [ "$action" = publish ]; then
+  # An Ed25519 sidecar cannot substitute for the Apple installer signature.
+  if ssh -n "$host" "test -d '$stage/installers'"; then
+    rsync -az --include='*.pkg' --exclude='*' "$host:$stage/installers/" "$tmp/installers/"
+    for pkg in "$tmp"/installers/*.pkg; do
+      [ -f "$pkg" ] || continue
+      [ ! -L "$pkg" ] || exit 1
+      LC_ALL=C /usr/sbin/pkgutil --check-signature "$pkg" > "$tmp/pkg-status"
+      grep -Eq '^[[:space:]]*1[.] Developer ID Installer:' "$tmp/pkg-status" || exit 1
+      digest=$(shasum -a 256 "$pkg" | awk '{print $1}')
+      printf '%s\n' "$digest" > "$tmp/installer-tested-$digest.sha256"
+      rsync -az "$tmp/installer-tested-$digest.sha256" "$host:$dir/"
+    done
+  fi
+fi
 if [ "$action" = publish ] && ssh -n "$host" "test -d '$stage/packages/mynet-gui'"; then
   scripts=$(dirname "$0")
   rsync -az "$host:$stage/packages/mynet-gui/" "$tmp/packages/"

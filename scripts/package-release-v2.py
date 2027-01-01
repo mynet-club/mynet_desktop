@@ -533,6 +533,8 @@ def build(args):
                 require(old["package"] == product and old["channel"] == plan["channel"]
                         and old["sequence"] < seq,
                         f"Previous index scope or sequence mismatch for {product}")
+                # Use the publisher's SemVer floor before signing the next index.
+                check_upgrade_floor(old, dict(document, package=product, candidates=candidates))
                 fresh = {c["build_id"]: c for c in candidates}
                 for item in old["candidates"]:
                     if item["build_id"] in fresh:
@@ -688,6 +690,20 @@ def verify_readback(client, endpoint, query, path):
             f"{endpoint}: signature readback mismatch")
 
 
+def check_shell_matrix(lock, packages):
+    if not lock or lock.get("desktop", {}).get("delivery") != "online_shell":
+        return
+    matrix = json.loads(Path(__file__).with_name("platform-matrix.json").read_text())
+    expected = {(product, t["os"], t["arch"], t["libc"])
+                for t in matrix["targets"] if t["os"] in ("darwin", "windows")
+                for product, edition in (("mynet-desktop", "mynet"), ("mynet-tray", "mynet-lite"))
+                if edition in t["editions"] and lock[product[6:]].get("delivery") == "online_shell"}
+    actual = [(name, c["target"]["os"], c["target"]["arch"], c["target"]["libc"])
+              for (name, _), (c, _) in packages.items() if name in ("mynet-desktop", "mynet-tray")]
+    require(set(actual) == expected and len(actual) == len(expected),
+            f"Invalid online shell matrix: missing {sorted(expected - set(actual))}, got {actual}")
+
+
 def stage_entries(stage, verify, lock=None):
     all_items = {}
     indexes = []
@@ -701,6 +717,12 @@ def stage_entries(stage, verify, lock=None):
                 "Staged package is absent from signed indexes")
         all_items[product, candidate["build_id"]] = (candidate, archive)
     require(indexes and all_items, "No staged package indexes")
+    check_shell_matrix(lock, all_items)
+    # A previously assembled stage can also contain an unpublishable overlay.
+    for _, index in indexes:
+        product = index["package"]
+        prior = [c for c in index["candidates"] if (product, c["build_id"]) not in all_items]
+        check_upgrade_floor({"candidates": prior}, index)
 
     bundle_paths = []
     single_bundle = stage / "bundle-manifest.json"
@@ -788,6 +810,15 @@ def check_gui_release(packages, pub_path, work):
         print(f"GUI regressions verified: {digest}", flush=True)
 
 
+def check_installer_receipts(installers, directory):
+    for _, item, path in installers:
+        if path.suffix.lower() == ".pkg":
+            sha = item["sha256"]
+            proof = directory / f"installer-tested-{sha}.sha256"
+            require(proof.is_file() and proof.read_text().strip() == sha,
+                    f"Missing Developer ID Installer check for {path.name}")
+
+
 def publish(args):
     token = "" if args.verify_only else os.environ.get("CTL_TOKEN", "")
     require(args.verify_only or token and "\n" not in token and "\r" not in token, "Set CTL_TOKEN in the environment")
@@ -798,6 +829,7 @@ def publish(args):
         if urlsplit(args.ctl).hostname not in ("127.0.0.1", "::1", "localhost"):
             check_public_beta(args.lock, pub, indexes)
             if not args.verify_only:
+                check_installer_receipts(installers, Path(__file__).resolve().parent)
                 check_gui_release(packages, args.pub, Path(directory))
         client = CTL(args.ctl, token, Path(directory))
         index_jobs = []

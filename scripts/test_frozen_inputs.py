@@ -51,13 +51,40 @@ class FrozenInputsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(dict(row, files={"meta/shell-identity.json": "a"*64}), lock)
 
+    def test_apple_installer_receipt_is_bound_to_artifact(self):
+        check = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_installer_receipts"]
+        with tempfile.TemporaryDirectory() as d:
+            sha = "a" * 64
+            entries = [("mynet", {"sha256": sha}, Path("test.pkg"))]
+            with self.assertRaises(ValueError):
+                check(entries, Path(d))
+            proof = Path(d) / f"installer-tested-{sha}.sha256"
+            proof.write_text("b" * 64)
+            with self.assertRaises(ValueError):
+                check(entries, Path(d))
+            proof.write_text(sha)
+            check(entries, Path(d))
+
+    def test_online_matrix_includes_lite_trays(self):
+        check = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_shell_matrix"]
+        online = json.loads((ROOT / "releases/online-beta1/release-lock.json").read_text())
+        items = {}
+        for key in ("desktop", "tray"):
+            for os, arch in (("darwin", "amd64"), ("darwin", "arm64"), ("windows", "amd64")):
+                target = dict(os=os, arch=arch, libc="msvc" if os == "windows" else os)
+                items["mynet-" + key, os + arch] = (dict(target=target), None)
+            if key == "desktop":
+                with self.assertRaisesRegex(ValueError, "mynet-tray"):
+                    check(online, items)
+        check(online, items)
+
     def test_online_and_native_share_current_inputs(self):
         online = json.loads((ROOT / "releases/online-beta1/release-lock.json").read_text())
         installed = json.loads((ROOT / "releases/darwin-rc32.2/installed-components.json").read_text())["components"]
         newer = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["semver_gte"]
         for key in ("desktop", "tray"):
             self.assertEqual(online[key]["delivery"], "online_shell")
-            self.assertEqual(online[key]["version"], LOCK[key]["version"] + "+online.1")
+            self.assertEqual(online[key]["version"], LOCK[key]["version"] + ".1")
             self.assertEqual(online[key]["commit"], LOCK[key]["commit"])
             online[key] = LOCK[key]
         self.assertEqual(online, LOCK)
