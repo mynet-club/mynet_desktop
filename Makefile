@@ -102,7 +102,7 @@ pack-all: pack-linux
 .PHONY: app-check app-dev app-build app-index-guard clean-launcher-dupes clean-launcher-dupes-apply pack-windows-all pack-darwin-all pack-linux-all release-linux release-windows release-darwin release-all upload
 
 AGENT_DIR ?= ../mynet_agent
-GNB_DIR   ?= ../mynet_gnb
+GNB_DIR   ?= ../mynet_gnb_main
 
 # target/ 里的 .app 会被 Spotlight 索引，于是「启动器（Spotlight）」里与
 # /Applications 的安装版同名并列出现两个 MyNet Desktop。构建前先放索引豁免标记，
