@@ -130,7 +130,7 @@ class FrozenInputsTest(unittest.TestCase):
             inputs = {"components": components}
             if platform == "android" and LOCK.get("release_targets") != ["darwin", "ios"]:
                 inputs.update(xfer=LOCK["xfer"]["commit"], build=LOCK["android"]["build"])
-                for bad in ({"xfer": "0" * 40}, {"build": 10805}):
+                for bad in ({"xfer": "0" * 40}, {"build": 10806}):
                     with self.assertRaises(SystemExit):
                         verify(platform, {**inputs, **bad})
             verify(platform, inputs)
