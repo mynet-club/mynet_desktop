@@ -1,9 +1,9 @@
 {
   "schema": 2,
-  "product_version": "v0.5.0-rc.35",
+  "product_version": "v0.5.0-rc.36",
   "agent": {
-    "commit": "791073975847fa4417759a2b00d2bb966976eed0",
-    "version": "0.5.0-rc.35"
+    "commit": "3d5562a0b82226f5478ac7072fdcd0215ae3c4aa",
+    "version": "0.5.0-rc.36"
   },
   "gui": {
     "commit": "bb82b0e58b782237738b156e13af5ecc4e0c8b85",
@@ -50,22 +50,22 @@
     "commit": "9dd71bc"
   },
   "openwrt": {
-    "commit": "5bda8e8d8a66d341f34d7f50d8f23f1cde79e789",
+    "commit": "21e0b8771579b4e76dd01f74675afeda3b64b3ef",
     "luci_version": "2.2.4",
-    "pkg_release": 270101035,
-    "agent_version": "0.5.1-rc.35",
+    "pkg_release": 270101036,
+    "agent_version": "0.5.1-rc.36",
     "gnb_checkout": "45b3607510540cc704ef288d38c0e8452133ccc0",
     "gnb_source": "c92422874fac6d0087640e836042dbce90ed516d",
     "delivery": "native_installer"
   },
   "api": {
     "commit": "8689fb7e83119f65d85711ee7e62d034daee7cdc",
-    "release_candidate": "0.5.0-rc.35",
+    "release_candidate": "0.5.0-rc.36",
     "delivery": "server"
   },
   "ctl": {
     "commit": "3c63a52fb466e9e3a7aefe88e7026186bcb1e27e",
-    "release_candidate": "0.5.0-rc.35",
+    "release_candidate": "0.5.0-rc.36",
     "delivery": "server"
   },
   "ios": {
@@ -75,13 +75,13 @@
     "app_version": "1.7.0",
     "build": 31,
     "components": {
-      "agent": "0.5.0-rc.35",
+      "agent": "0.5.0-rc.36",
       "gnb": "1.7.0-beta-rc.4",
       "gnb_protocol": "1.7.0",
       "utc": "1.3.0-rc.20",
       "gnb_revision": "c92422874fac6d0087640e836042dbce90ed516d"
     },
-    "commit": "6838b7c0c5e3f2aeadd551c765836201770c5a19"
+    "commit": "8eb43232ec3a7e9107f5920252988aea753c7790"
   },
   "android": {
     "product": "mynet",
@@ -90,16 +90,16 @@
     "app_version": "1.7.0-beta-rc.4",
     "build": 10806,
     "components": {
-      "agent": "0.5.0-rc.35",
+      "agent": "0.5.0-rc.36",
       "gnb": "1.7.0-beta-rc.4",
       "gnb_protocol": "1.7.0",
       "utc": "1.3.0-rc.20",
       "gnb_revision": "c92422874fac6d0087640e836042dbce90ed516d"
     },
-    "commit": "4fcc038a617d57ffccaccb99999f730f685492bd"
+    "commit": "f0141e5cb0ab8e3f61a92c081723595d6dcec3a3"
   },
   "updater": {
-    "version": "1.1.10"
+    "version": "1.1.11"
   },
   "xfer": {
     "commit": "18d18144844fa859024701b65fe9cc1597aebb65",
@@ -107,14 +107,14 @@
     "delivery": "static_in_agent"
   },
   "desktop": {
-    "version": "0.5.0-rc.35",
+    "version": "0.5.0-rc.36",
     "delivery": "native_installer",
-    "commit": "22471689ead0b03e860256eb2cb5e210f0087a95"
+    "commit": "5b9a89d26f2dd3a8ff78e8de738b745602cab83a"
   },
   "tray": {
-    "version": "0.5.0-rc.35",
+    "version": "0.5.0-rc.36",
     "delivery": "native_installer",
-    "commit": "791073975847fa4417759a2b00d2bb966976eed0"
+    "commit": "3d5562a0b82226f5478ac7072fdcd0215ae3c4aa"
   },
   "release_targets": [
     "darwin",
@@ -129,8 +129,8 @@
     "mynet_utc": "d9c454ab37c0051ca9d4a3ece0d0616e43d466c0",
     "mynet_api": "8689fb7e83119f65d85711ee7e62d034daee7cdc",
     "mynet_ctl": "3c63a52fb466e9e3a7aefe88e7026186bcb1e27e",
-    "mynet_openwrt": "5bda8e8d8a66d341f34d7f50d8f23f1cde79e789",
-    "mynet_android": "4fcc038a617d57ffccaccb99999f730f685492bd",
-    "mynet_ios": "6838b7c0c5e3f2aeadd551c765836201770c5a19"
+    "mynet_openwrt": "21e0b8771579b4e76dd01f74675afeda3b64b3ef",
+    "mynet_android": "f0141e5cb0ab8e3f61a92c081723595d6dcec3a3",
+    "mynet_ios": "8eb43232ec3a7e9107f5920252988aea753c7790"
   }
 }

@@ -14,6 +14,7 @@ case "${3:-}" in
   gui-rc34) lock="$(dirname "$0")/../releases/gui-rc34/release-lock.json" ;;
   native-rc31) lock="$(dirname "$0")/../releases/native-rc31/release-lock.json" ;;
   online-rc35) lock="$(dirname "$0")/../releases/online-rc35/release-lock.json" ;;
+  online-rc36) lock="$(dirname "$0")/../releases/online-rc36/release-lock.json" ;;
   native-rc32) lock="$(dirname "$0")/../releases/native-rc32/release-lock.json" ;;
   updater-1.1.8) lock="$(dirname "$0")/../releases/updater-1.1.8/release-lock.json" ;;
   *) echo "Unknown release lock" >&2; exit 2 ;;

@@ -25,7 +25,7 @@ class FrozenInputsTest(unittest.TestCase):
                 validate(dict(row, files={"meta/shell-identity.json": "a"*64}), lock)
 
     def test_online_and_native_share_current_inputs(self):
-        online = json.loads((ROOT / "releases/online-rc35/release-lock.json").read_text())
+        online = json.loads((ROOT / "releases/online-rc36/release-lock.json").read_text())
         installed = json.loads((ROOT / "releases/darwin-rc32.2/installed-components.json").read_text())["components"]
         newer = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["semver_gte"]
         for key in ("desktop", "tray"):
