@@ -109,6 +109,11 @@ sdk_root = Path(os.environ["SDK_ROOT"])
 workspace = Path(os.environ["WORKSPACE_ROOT"])
 pkg_release = os.environ["PKG_RELEASE"]
 plan_only = os.environ["PLAN_ONLY"] == "1"
+# The caller supplies the desktop train. OpenWrt bundles follow their Agent
+# line (0.5.1), already ahead of the desktop product line (0.5.0).
+train = version
+if train == LOCK["product_version"].removeprefix("v"):
+    version = LOCK["openwrt"]["agent_version"]
 skip_missing_sdk = os.environ["SKIP_MISSING_SDK"] == "1"
 
 all_series = list(matrix["series"].keys())
@@ -199,7 +204,7 @@ if (lock["UTC_REF"] != LOCK["utcd"]["commit"] or pins["beta"] != LOCK["gnb_chann
         or lock["UPDATER_VERSION"] != component_versions["mynet-updater"]
         or lock["UTC_VERSION"] != component_versions["utc-client"]
         or component_versions["mynet-updater"] != LOCK["updater"]["version"]
-        or version != LOCK["product_version"].removeprefix("v") or int(pkg_release) != ow["pkg_release"]):
+        or train != LOCK["product_version"].removeprefix("v") or version != ow["agent_version"] or int(pkg_release) != ow["pkg_release"]):
     sys.exit("OpenWrt build inputs differ from release-lock.json")
 check_source(utc_repo, "utcd")
 check_source(agent_repo, "agent")

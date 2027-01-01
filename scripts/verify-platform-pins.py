@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import plistlib
 from pathlib import Path
 import re
 import subprocess
@@ -92,6 +93,13 @@ def verify(ws, utc_root):
         require(app["app_version"], inputs["version"].split("-")[0] if system == "ios"
                 else inputs["version"], system + " version")
         require(inputs["build"], app["build"], system + " build")
+        if system == "ios" and not apple_scope():
+            if type(app["build"]) is not int or app["build"] <= 31:
+                raise SystemExit("iOS must supersede the previous candidate build 31")
+            for target in ("App", "PacketTunnel"):
+                info = plistlib.loads((repo / "gnb_ios" / target / "Info.plist").read_bytes())
+                require(info["CFBundleShortVersionString"], app["app_version"], target + " version")
+                require(info["CFBundleVersion"], str(app["build"]), target + " build")
         require(inputs["agent"], app.get("agent_commit", agent["commit"]), system + " Agent")
         require(inputs["utc"], LOCK["utcd"]["commit"], system + " UTC")
         require((repo / "gnb.revision").read_text().strip(), pin["source"], system + " revision")

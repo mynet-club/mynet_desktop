@@ -330,6 +330,9 @@ def cmd_generate(args: argparse.Namespace) -> None:
                 if actual_sha != expected_sha:
                     fail(f"utcd {plat_arch} sha256 ({actual_sha}) != release-lock.json ({expected_sha})")
         utc_platforms[plat_arch] = {"binary": bin_name, "sha256": actual_sha}
+        if beta:
+            utc_platforms[plat_arch]["version"] = lock["utcd"].get("platform_versions", {}).get(
+                plat_arch.split("_")[0], lock["utcd"]["version"])
         edge = lock["utcd"].get("edge_sha256", {}).get(plat_arch)
         if edge:
             utc_platforms[plat_arch]["edge_sha256"] = edge

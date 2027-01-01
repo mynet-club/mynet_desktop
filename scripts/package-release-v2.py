@@ -609,6 +609,30 @@ class CTL:
         return status, response
 
 
+def check_upgrade_floor(existing, document):
+    """Build metadata cannot make an installed SemVer upgradeable."""
+    if "candidates" in existing:
+        known = {item["build_id"] for item in existing["candidates"]}
+        for item in document["candidates"]:
+            if item["build_id"] in known:
+                continue  # immutable fields checked separately
+            for old in existing["candidates"]:
+                if item["target"] == old["target"]:
+                    require(not semver_gte(old["version"], item["version"], allow_four=True),
+                            f'{document["package"]} {item["target"]}: {item["version"]} must exceed {old["version"]}')
+        return
+    require((existing["target"], existing["edition"], existing["channel"]) ==
+            (document["target"], document["edition"], document["channel"]), "Bundle scope mismatch")
+    if existing["release_version"] != document["release_version"]:
+        require(not semver_gte(existing["release_version"], document["release_version"]),
+                "Bundle release must advance the installed version")
+    for name, old in existing["recommended"].items():
+        new = document["recommended"].get(name)
+        if new and new != old:
+            require(not semver_gte(old["version"], new["version"], allow_four=True),
+                    f"{name}: cannot replace an installed component at equal or lower precedence")
+
+
 def check_remote_index(client, endpoint, query, document, local, domain, verify, prior=None):
     status, response = client.request(endpoint + query, allowed=(200, 404))
     if status == 404:
@@ -622,6 +646,7 @@ def check_remote_index(client, endpoint, query, document, local, domain, verify,
     for key in ("keys", "artifacts"):
         require(set(existing["revocations"][key]) <= set(document["revocations"][key]),
                 f"{endpoint}: preserve existing revocations")
+    check_upgrade_floor(existing, document)
     if domain == INDEX:
         require(existing["package"] == document["package"] and existing["channel"] == document["channel"],
                 f"{endpoint}: remote index scope mismatch")
@@ -682,7 +707,9 @@ def stage_entries(stage, verify, lock=None):
     for bpath in bundle_paths:
         bundle = read_signed(bpath, BUNDLE, verify)
         if lock is not None:
-            require(bundle["channel"] == "beta" and bundle["release_version"] == lock["product_version"].removeprefix("v"),
+            expected = (lock["openwrt"]["agent_version"] if bundle["target"]["os"] == "openwrt"
+                        else lock["product_version"].removeprefix("v"))
+            require(bundle["channel"] == "beta" and bundle["release_version"] == expected,
                     "Bundle release version must match product version")
         updater_ver = bundle["recommended"]["mynet-updater"]["version"]
         for group in ("recommended", "optional_packages"):

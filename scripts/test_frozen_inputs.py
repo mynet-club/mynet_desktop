@@ -110,11 +110,33 @@ class FrozenInputsTest(unittest.TestCase):
             for key, field in (("gui", "embedded_gui"), ("agent", "agent"), ("updater", "updater"),
                                ("xfer", "xfer"), ("utcd", "utc"), ("tray", "tray"), ("desktop", "desktop_shell")):
                 self.assertEqual(doc["components"][field]["version"], LOCK[key]["version"])
+            self.assertEqual(doc["components"]["utc"]["platforms"]["windows_amd64"]["version"], utc_version("windows"))
             self.assertEqual(doc["native_targets"]["luci-app-mynet"]["revision"], LOCK["openwrt"]["pkg_release"])
+
+    def test_installed_version_floor(self):
+        check = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_upgrade_floor"]
+        windows = dict(os="windows", arch="amd64", libc="msvc")
+        old = dict(build_id="old", target=windows, version="1.3.0-rc.20")
+        prior = dict(package="utc-client", candidates=[old])
+        for version in ("1.3.0-rc.19", "1.3.0-rc.20", "1.3.0-rc.20+rebuilt"):
+            with self.assertRaises(ValueError):
+                check(prior, dict(prior, candidates=[dict(old, build_id="new", version=version)]))
+        check(prior, dict(prior, candidates=[dict(old, build_id="new", version=utc_version("windows"))]))
+        bundle = dict(edition="mynet-cli", target=dict(os="openwrt"), channel="beta",
+                      release_version="0.5.1-rc.28", recommended={"gnb": dict(version="1.7.0-beta-rc.2")})
+        with self.assertRaises(ValueError):
+            check(bundle, dict(bundle, release_version="0.5.0-rc.36"))
+        candidate = dict(bundle, release_version=LOCK["openwrt"]["agent_version"])
+        check(bundle, candidate)
+        with self.assertRaises(ValueError):
+            check(bundle, dict(candidate, recommended={"gnb": dict(version="1.7.0-beta-rc.2", sha256="different")}))
 
     def test_independent_utc_versions(self):
         self.assertEqual(utc_version("darwin"), "1.3.0-rc.20")
-        for os_name in ("linux", "windows", "openwrt"):
+        self.assertEqual(utc_version("windows"), "1.3.0-rc.21")
+        with self.assertRaises(SystemExit):
+            utc_version("windows", "1.3.0-rc.20")
+        for os_name in ("linux", "openwrt"):
             self.assertEqual(utc_version(os_name), "1.3.0-rc.20")
         with self.assertRaises(SystemExit):
             utc_version("darwin", "1.3.0-rc.17")
