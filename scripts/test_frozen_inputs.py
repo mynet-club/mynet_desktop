@@ -13,6 +13,33 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class FrozenInputsTest(unittest.TestCase):
+    def test_release_build_rejects_mixed_inputs(self):
+        verify = runpy.run_path(str(ROOT / "scripts/verify-platform-pins.py"))["verify_build"]
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            build = LOCK["build_anchor"][:8]
+            fixtures = {
+                "mynet_agent/shared/utils/release.go": f'const ReleaseBuild = "{build}"',
+                "mynet_desktop/app/src-tauri/src/lib.rs": (ROOT / "app/src-tauri/src/lib.rs").read_text(),
+                "mynet_desktop/macos/Album/Library.swift": (ROOT / "macos/Album/Library.swift").read_text(),
+                "mynet_ios/gnb_ios/Shared/ReleaseBuild.swift": f'static let id = "{build}"',
+                "mynet_ios/release-inputs.json": json.dumps(dict(release_build=build)),
+                "mynet_android/release-inputs.json": json.dumps(dict(release_build=build)),
+            }
+            for name, content in fixtures.items():
+                dest = ws / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(content)
+            verify(ws, LOCK)
+            with self.assertRaises(SystemExit):
+                verify(ws, dict(LOCK, build_anchor="bad"))
+            for name, content in fixtures.items():
+                with self.subTest(name=name):
+                    (ws / name).write_text("{}")
+                    with self.assertRaises(SystemExit):
+                        verify(ws, LOCK)
+                    (ws / name).write_text(content)
+
     def test_online_shell_is_not_identity_only(self):
         lock = json.loads((ROOT / "releases/updater-1.1.8/release-lock.json").read_bytes())
         validate = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_locked_package"]

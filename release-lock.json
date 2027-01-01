@@ -2,11 +2,11 @@
   "schema": 2,
   "product_version": "v1.0.0-beta.1",
   "agent": {
-    "commit": "3d5562a0b82226f5478ac7072fdcd0215ae3c4aa",
+    "commit": "2158209587540b495f708e053cce31434019e74d",
     "version": "1.0.0-beta.1"
   },
   "gui": {
-    "commit": "b4a8cbd868603d215b85913a3b707c55170597af",
+    "commit": "7cc61258cf91e425e4ed8355c8f389eab43ba00a",
     "version": "2.2.0-rc.36"
   },
   "gnb": {
@@ -52,7 +52,7 @@
     "commit": "9dd71bc"
   },
   "openwrt": {
-    "commit": "91522135b49e3d6cc580c47db2e956cf04ea7b63",
+    "commit": "2a58b668c91075aa0f4018c530555305cf92e938",
     "luci_version": "2.2.5",
     "pkg_release": 270101037,
     "agent_version": "1.0.0-beta.1",
@@ -83,7 +83,7 @@
       "utc": "1.3.0-rc.20",
       "gnb_revision": "c92422874fac6d0087640e836042dbce90ed516d"
     },
-    "commit": "c27e094099d715e2b1a35d225689574adfbdf7f8"
+    "commit": "c548b07ce1430326d2d676858026cebb805bff85"
   },
   "android": {
     "product": "mynet",
@@ -98,7 +98,7 @@
       "utc": "1.3.0-rc.20",
       "gnb_revision": "c92422874fac6d0087640e836042dbce90ed516d"
     },
-    "commit": "d0fb2bb8a2a19fb0c98b3f781bd5b9f620209ab5"
+    "commit": "6580fa2f4dbcd2e134d51101a899db877d5e8f14"
   },
   "updater": {
     "version": "1.1.11"
@@ -111,12 +111,12 @@
   "desktop": {
     "version": "1.0.0-beta.1",
     "delivery": "native_installer",
-    "commit": "e1f118a38abc2e6cd4a017f9e56c7246e6b61e12"
+    "commit": "92348f3ce5b8e6e2c052c52c6b1b193fdb0cefb3"
   },
   "tray": {
     "version": "1.0.0-beta.1",
     "delivery": "native_installer",
-    "commit": "3d5562a0b82226f5478ac7072fdcd0215ae3c4aa"
+    "commit": "2158209587540b495f708e053cce31434019e74d"
   },
   "release_targets": [
     "darwin",
@@ -131,9 +131,10 @@
     "mynet_utc": "d9c454ab37c0051ca9d4a3ece0d0616e43d466c0",
     "mynet_api": "8689fb7e83119f65d85711ee7e62d034daee7cdc",
     "mynet_ctl": "3c63a52fb466e9e3a7aefe88e7026186bcb1e27e",
-    "mynet_openwrt": "91522135b49e3d6cc580c47db2e956cf04ea7b63",
-    "mynet_android": "d0fb2bb8a2a19fb0c98b3f781bd5b9f620209ab5",
-    "mynet_ios": "c27e094099d715e2b1a35d225689574adfbdf7f8"
+    "mynet_openwrt": "2a58b668c91075aa0f4018c530555305cf92e938",
+    "mynet_android": "6580fa2f4dbcd2e134d51101a899db877d5e8f14",
+    "mynet_ios": "c548b07ce1430326d2d676858026cebb805bff85"
   },
-  "display_name": "MyNet 1.0 Beta"
+  "display_name": "MyNet 1.0 Beta",
+  "build_anchor": "32c8cca88233077b6a7310d379c2b800f933f5a1"
 }

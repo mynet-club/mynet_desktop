@@ -70,7 +70,27 @@ def verify_development(ws):
     print("Development source ancestry verified. No release approval implied.")
 
 
+def verify_build(ws, lock):
+    anchor = lock.get("build_anchor", "")
+    if not re.fullmatch("[0-9a-f]{40}", anchor):
+        raise SystemExit("Invalid release build anchor")
+    build = anchor[:8]
+    for source, marker in (
+        ("mynet_agent/shared/utils/release.go", 'const ReleaseBuild = "'),
+        ("mynet_desktop/app/src-tauri/src/lib.rs", 'pub const RELEASE_BUILD: &str = "'),
+        ("mynet_desktop/macos/Album/Library.swift", r'print("MyNet Album\nbuild: '),
+        ("mynet_ios/gnb_ios/Shared/ReleaseBuild.swift", 'static let id = "'),
+    ):
+        if marker + build + '"' not in (ws / source).read_text():
+            raise SystemExit(f"{source}: expected MyNet build {build}")
+    for name in ("ios", "android"):
+        data = json.loads((ws / f"mynet_{name}/release-inputs.json").read_text())
+        require(data.get("release_build"), build, name + " release build")
+
+
 def verify(ws, utc_root):
+    if not apple_scope():
+        verify_build(ws, LOCK)
     beta = LOCK["gnb_channels"]["beta"]
     for key in ("agent", "gui", "api", "ctl", "xfer", "utcd", "android", "ios", "openwrt"):
         check_source(ws / ("mynet_" + ("utc" if key == "utcd" else key)), key)

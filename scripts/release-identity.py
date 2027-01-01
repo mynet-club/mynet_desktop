@@ -27,6 +27,13 @@ def inventory(repo, files):
     commit = git("rev-parse", "HEAD")
     native = ROOT / "release-lock.json"
     lock = json.loads(native.read_bytes())
+    # The anchor predates stamping. HEAD identifies the final, stamped inputs.
+    anchor = lock["build_anchor"]
+    if len(anchor) != 40 or git("rev-parse", "--verify", anchor + "^{commit}") != anchor:
+        raise SystemExit("Invalid MyNet build anchor")
+    git("merge-base", "--is-ancestor", anchor, commit)
+    if json.loads(git("show", anchor + ":release-lock.json"))["product_version"] != lock["product_version"]:
+        raise SystemExit("Build anchor belongs to a different product version")
     candidates = [p for p in (ROOT / "releases").glob("online-*/release-lock.json")
                   if json.loads(p.read_bytes()).get("product_version") == lock["product_version"]]
     if len(candidates) != 1:
@@ -48,7 +55,8 @@ def inventory(repo, files):
             raise SystemExit("Invalid or duplicate artifact: " + key)
         hashes[key] = digest(path)
     return dict(product=lock["display_name"], version=lock["product_version"],
-                build=commit[:8], release_commit=commit, locks={str(p.relative_to(ROOT)): digest(p)
+                build=anchor[:8], build_anchor=anchor, release_commit=commit,
+                locks={str(p.relative_to(ROOT)): digest(p)
                 for p in (native, online)}, sha256=hashes)
 
 
