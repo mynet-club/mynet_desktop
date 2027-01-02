@@ -245,7 +245,7 @@ struct LibraryView: View {
 @main struct Main {
   @MainActor static func main() async {
     if CommandLine.arguments.contains("--version") {
-      print("MyNet Album\nbuild: 32c8cca8")
+      print("MyNet Album\nbuild: e2a99408")
       return
     }
     if CommandLine.arguments.contains("--check") {

@@ -1,5 +1,5 @@
 /// Coordinated release identity, independent of the shell package version.
-pub const RELEASE_BUILD: &str = "32c8cca8";
+pub const RELEASE_BUILD: &str = "e2a99408";
 
 pub mod assistant_auth;
 pub mod clipboard;
