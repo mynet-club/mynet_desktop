@@ -67,7 +67,7 @@ class FrozenInputsTest(unittest.TestCase):
 
     def test_online_matrix_includes_lite_trays(self):
         check = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["check_shell_matrix"]
-        online = json.loads((ROOT / "releases/online-beta1/release-lock.json").read_text())
+        online = json.loads((ROOT / "releases/online-beta2/release-lock.json").read_text())
         items = {}
         for key in ("desktop", "tray"):
             for os, arch in (("darwin", "amd64"), ("darwin", "arm64"), ("windows", "amd64")):
@@ -79,7 +79,7 @@ class FrozenInputsTest(unittest.TestCase):
         check(online, items)
 
     def test_online_and_native_share_current_inputs(self):
-        online = json.loads((ROOT / "releases/online-beta1/release-lock.json").read_text())
+        online = json.loads((ROOT / "releases/online-beta2/release-lock.json").read_text())
         installed = json.loads((ROOT / "releases/darwin-rc32.2/installed-components.json").read_text())["components"]
         newer = runpy.run_path(str(ROOT / "scripts/package-release-v2.py"))["semver_gte"]
         for key in ("desktop", "tray"):
@@ -217,7 +217,7 @@ class FrozenInputsTest(unittest.TestCase):
             inputs = {"components": components}
             if platform == "android" and LOCK.get("release_targets") != ["darwin", "ios"]:
                 inputs.update(xfer=LOCK["xfer"]["commit"], build=LOCK["android"]["build"])
-                for bad in ({"xfer": "0" * 40}, {"build": 10808}):
+                for bad in ({"xfer": "0" * 40}, {"build": 10809}):
                     with self.assertRaises(SystemExit):
                         verify(platform, {**inputs, **bad})
             verify(platform, inputs)
@@ -272,7 +272,7 @@ class FrozenInputsTest(unittest.TestCase):
         self.assertEqual(LOCK["gnb"]["ref"], pin["checkout"])
         self.assertEqual(LOCK["gnb"]["version"], pin["version"])
         self.assertNotEqual(pin["checkout"], pin["source"])
-        self.assertEqual(pin["version"], "1.7.0-beta-rc.4")
+        self.assertEqual(pin["version"], "1.7.0-beta-rc.5")
 
     def test_development_rejects_an_older_checkout(self):
         verify = runpy.run_path(str(ROOT / "scripts/verify-platform-pins.py"))["verify_development"]

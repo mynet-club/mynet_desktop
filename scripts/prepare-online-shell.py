@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def prepare(out):
     native = json.loads((ROOT / "release-lock.json").read_bytes())
-    online = json.loads((ROOT / "releases/online-beta1/release-lock.json").read_bytes())
+    online = json.loads((ROOT / "releases/online-beta2/release-lock.json").read_bytes())
     for key in ("desktop", "tray"):
         expected = dict(native[key], delivery="online_shell", version=native[key]["version"] + ".1")
         if online[key] != expected:

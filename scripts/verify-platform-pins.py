@@ -28,8 +28,8 @@ def verify_mobile_components(system, inputs):
     if system == "android" and not apple_scope():
         require(inputs.get("xfer"), LOCK["xfer"]["commit"], "Android Xfer")
         build = inputs.get("build")
-        if type(build) is not int or not 10808 < build <= 2100000000:
-            raise SystemExit("Android build must supersede candidate build 10808")
+        if type(build) is not int or not 10809 < build <= 2100000000:
+            raise SystemExit("Android build must supersede candidate build 10809")
     expected = {"agent": LOCK["agent"]["version"], "utc": LOCK["utcd"]["version"],
                 "gnb": LOCK["gnb_channels"]["beta"]["version"], "gnb_protocol": "1.7.0"}
     if apple_scope():
@@ -117,8 +117,8 @@ def verify(ws, utc_root):
                 else inputs["version"], system + " version")
         require(inputs["build"], app["build"], system + " build")
         if system == "ios" and not apple_scope():
-            if type(app["build"]) is not int or app["build"] <= 40:
-                raise SystemExit("iOS must supersede the private build 40")
+            if type(app["build"]) is not int or app["build"] <= 41:
+                raise SystemExit("iOS must supersede the private build 41")
             for target in ("App", "PacketTunnel"):
                 info = plistlib.loads((repo / "gnb_ios" / target / "Info.plist").read_bytes())
                 require(info["CFBundleShortVersionString"], app["app_version"], target + " version")
