@@ -109,14 +109,14 @@
     "delivery": "static_in_agent"
   },
   "desktop": {
-    "version": "1.0.0-beta.1",
+    "version": "1.0.0-beta.2",
     "delivery": "native_installer",
-    "commit": "92348f3ce5b8e6e2c052c52c6b1b193fdb0cefb3"
+    "commit": "8c18545d4c7f8f0662131ebb95e9d11fd814fea3"
   },
   "tray": {
-    "version": "1.0.0-beta.1",
+    "version": "1.0.0-beta.2",
     "delivery": "native_installer",
-    "commit": "7999049dab56b372201e8aadb5147aaa78afb269"
+    "commit": "0678c6690289b39cd66cedaa73716a6904316568"
   },
   "release_targets": [
     "darwin",
